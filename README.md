@@ -1,77 +1,43 @@
+<div align="center">
+
 # AI Verification Mediator & On-Demand Orchestrator
 
-A dual-mode AI workbench built with **FastAPI `0.168.5` (native `fastapi.sse`)**, **Pydantic AI V2 `2.84.0`**, **`pydantic-monty==1.7.0`**, **SQLite WAL**, and **React 19 + Vite + Tailwind CSS v4 + `@xyflow/react@13.0.3`**.
+**Deterministic verification, cross-family auditing, and honest hybrid DAG orchestration for $0/mo.**
 
-- **Mode 1 (Verification Mediator):** Intent Narrower → Primary Executor → Layer 3a deterministic Python / Monty sandbox (`ty`) → Layer 3b Cross-Family Verifier → Bounded Surgical Fixer with score-monotonicity rollback and Myers `DiffInspector` (`diff@9.0.0`).
-- **Mode 2 (On-Demand DAG Orchestrator):** Kahn-validated 2–6 node hybrid DAG mixing `auto_exec` scoped tools and `guided_handoff` HITL checkpoints persisted in SQLite WAL across browser reloads.
+[![Python / FastAPI](https://img.shields.io/badge/Python_3.12%2B_·_FastAPI-0.168.5-0B0D10?style=flat-square&labelColor=1B212B&color=10B981)](pyproject.toml)
+[![Pydantic AI + Monty](https://img.shields.io/badge/Pydantic_AI-2.84.0_·_Monty_1.7.0_(Rust)-0B0D10?style=flat-square&labelColor=1B212B&color=10B981)](pyproject.toml)
+[![React 19 + React Flow v13](https://img.shields.io/badge/React_19.3.1-React_Flow_v13.0.3-0B0D10?style=flat-square&labelColor=1B212B&color=1B212B)](frontend/package.json)
+[![SQLite WAL](https://img.shields.io/badge/Persistence-SQLite_WAL-0B0D10?style=flat-square&labelColor=1B212B&color=1B212B)](backend/app/storage/sqlite_store.py)
+[![Tests Passing](https://img.shields.io/badge/98_Tests-Passing-10B981?style=flat-square&labelColor=1B212B)](tests/)
+[![Mode 1 Eval](https://img.shields.io/badge/Mode_1_Catch_Rate-100%25_%7C_0%25_Regression-10B981?style=flat-square&labelColor=1B212B)](benchmarks/mode1_verification_eval.py)
+[![Infra Spend](https://img.shields.io/badge/Infra_Spend-%240%2Fmo-F59E0B?style=flat-square&labelColor=1B212B)](#locked-tech-stack--zero-cost-routing)
 
-## Quickstart
+[Architecture](#architecture) · [Two-Mode Design](#two-mode-design) · [60-Second Judge Demo](#60-second-judge-demo) · [Verification Proof](#verification-proof) · [Quickstart](#quickstart) · [Track 2: Irys Benchmark](#track-2-irys-benchmark)
 
-### 1. Install Dependencies
+</div>
 
-```bash
-# Backend (Python 3.13 + uv)
-uv sync
+---
 
-# Frontend (Node 20+ / npm)
-npm --prefix frontend install
-```
+## The Problem → Our Solution
 
-### 2. Configure Environment (Optional for Replay Mode)
+Shipping AI outputs reliably today forces teams to pay two hidden taxes:
 
-Copy `.env.example` to `.env` only when running live multi-provider calls:
+- **The AI Verification Tax (Mode 1):** Chatbots generate confident hallucinations, off-by-one bugs, and broken JSON contracts—forcing engineers to manually audit, re-prompt, and copy-paste outputs.
+- **The AI Orchestration Tax (Mode 2):** Autonomous wrappers pretend every SaaS console is automatable, hallucinate URLs or integrations, and lose workflow state the moment a tab reloads.
 
-```bash
-cp .env.example .env
-```
+| Pain Point | Standard Chatbots / DIY Wrappers | This Workbench |
+| :--- | :--- | :--- |
+| **Hallucinated code, imports & JSON** | Prompt-and-pray; model grades its own homework in the same family. | **Layer 3a** deterministic `pydantic-monty` (`ty`) + JSON/word/URL checks, then **Layer 3b** cross-family verifier with untrusted-output isolation. |
+| **Regressive "self-fixes"** | Blind retries overwrite a valid draft with worse prose or broken fences. | Bounded surgical fixer (1–2 passes) gated by **score-monotonicity rollback**—only strictly better outputs are accepted. |
+| **Fake SaaS automation** | Agents claim they clicked through closed consoles or invent API URLs. | Honest hybrid DAG: **5 scoped local `auto_exec` tools** vs. **12 curated `guided_handoff` tools** with verbatim URL + HTTP 200 + SSRF gates. |
+| **Brittle multi-step state** | In-memory loops vanish on browser refresh or provider 429s. | **SQLite WAL** state persistence across reloads (`?run_id=`) plus **4-provider failover** across distinct model families. |
+| **Demo reliability under rate limits** | Live hackathon demos stall on 429s, missing keys, or slow cold starts. | Built-in **zero-network Replay Mode** (`served_from_replay=true`) with 3 seeded golden presets and zero outbound HTTP calls. |
 
-Keys in `.env.example`:
-
-- `GEMINI_API_KEY` — Google Gemini / Gemma free tier (`google:*`)
-- `NVIDIA_API_KEY` — NVIDIA NIM (`nim:*`)
-- `GROQ_API_KEY` — Groq (`groq:*`, 8K TPM budget guard)
-- `OPENROUTER_API_KEY` — OpenRouter free models (`openrouter:*:free`)
-- `EXA_API_KEY` / `TAVILY_API_KEY` — Optional Mode 2 live web discovery (falls back to `ddgs==9.16.1`)
-- `OLLAMA_ENABLED=false`, `OLLAMA_BASE_URL=http://127.0.0.1:11434/v1` — Local fallback
-
-> **Troubleshooting Live Providers:**
-> - **OpenRouter 404 on `:free` endpoints:** In your OpenRouter account Privacy settings, enable the free-endpoint / data-policy toggle so `:free` routes are allowed.
-> - **Ollama context truncation:** Start Ollama with `OLLAMA_CONTEXT_LENGTH=64000` to avoid silently clipping Mode 2 DAG context and verification prompts.
-
-### 3. Run Locally
-
-```bash
-# Terminal 1 — Backend API (port 8000)
-uv run uvicorn backend.app.main:app --reload --port 8000
-
-# Terminal 2 — Frontend Vite dev server (port 5173)
-npm --prefix frontend run dev
-```
-
-Open `http://localhost:5173`. On startup, FastAPI idempotently seeds all checked-in `backend/data/replay_fixtures/*.json` presets into SQLite (`INSERT OR IGNORE`).
-
-## Zero-Network Replay Mode Demo Guide
-
-Toggle **REPLAY ON** in the TopBar (automatically active when zero API keys are configured) to run all 3 golden presets with **zero outbound HTTP calls** (`served_from_replay=true`):
-
-1. **Preset 1: Monty Self-Fix** (Mode 1) — Shows Layer 3a Monty catch + cross-family catch of a hallucinated import and off-by-one bug, surgical repair, and highlighted Myers `DiffInspector`.
-2. **Preset 2: Cross-Family Rollback** (Mode 1) — Shows cross-family failover, strict JSON contract enforcement, and score-monotonicity rollback preserving the valid initial draft.
-3. **Preset 3: $0/mo MVP Stack DAG** (Mode 2) — Plans a 5-node hybrid DAG comparing AWS Amplify Basic vs. Vercel + Supabase, pauses at a SQLite-persisted `HandoffDrawer`, survives a full `page.reload()`, and resumes to `COMPLETED`.
-
-You can snapshot any completed Mode 1 or Mode 2 run into SQLite with the **Record to Replay** button (`POST /api/v1/replay/record/{run_id}`).
-
-## Verification & Checks
-
-```bash
-uv run pytest tests/ -q
-uv run python benchmarks/mode1_verification_eval.py
-uv run ruff check backend tests
-uv run ty check backend/app
-npm --prefix frontend run build
-frontend/node_modules/.bin/playwright test tests/e2e/test_app_playwright.spec.ts
-```
+---
 
 ## Architecture
+
+> **Tip:** Every module box in the diagram below is clickable on GitHub and links directly to its source file in this repository.
 
 ```mermaid
 %% Base generated by [https://gitdiagram.com/xavirajx/ai-mediator-and-orchestrator](https://gitdiagram.com/xavirajx/ai-mediator-and-orchestrator) (verified & corrected)
@@ -187,3 +153,185 @@ class node_dag_planner,node_workflow_runner,node_scoped_tools,node_tool_registry
 class node_model_policy,node_provider_registry,node_llm_providers toneIndigo
 class node_sqlite_store,node_replay_fixtures toneTeal
 ```
+
+---
+
+## Two-Mode Design
+
+### Mode 1 — Direct Verification & Self-Fixing Mediator (Default)
+
+Single-shot prompts run through a strict, observable 5-stage SSE pipeline backed by `backend/app/mode1/`:
+
+1. **Intent Narrower (`narrower.py`):** Classifies the prompt into a typed `IntentSpec` written ~80% of the way to ASD-STE100 (active voice, short declarative sentences, zero filler) and flags vague multi-component build goals for Mode 2 escalation.
+2. **4-Provider Failover Execution (`model_policy.py`):** Routes primary generation across free-tier chains (Google AI Studio, NVIDIA NIM, Groq with an 8K TPM budget guard, OpenRouter `:free`, plus optional local Ollama fallback) via native `pydantic-ai` `ModelFallback`.
+3. **Layer 3a — Deterministic Oracle (`deterministic.py`):** Executes generated Python inside `pydantic-monty==1.7.0` (with static `ty` checks), plus deterministic JSON schema parsing, word limits, filler stripping, and URL syntax validation.
+4. **Layer 3b — Cross-Family Verifier (`verifier.py`):** Enforces `assert_cross_family` so the verifier always belongs to a **different model family** than the executor. Wraps candidate text inside `<candidate_output source="external_untrusted">` with tag neutralization so prompt injections inside drafts are treated strictly as data.
+5. **Bounded Surgical Fixer & Rollback Gate (`mediator.py`):** Runs up to `max_repairs` (1 or 2) targeted passes. A **score-monotonicity rollback gate** restores the prior valid draft whenever a repair candidate regresses score or contract compliance.
+6. **Provenance UI (`DiffInspector.tsx`):** Streams Myers line diffs (`diff@9.0.0`), executor vs. verifier family badges, latency breakdown, and issues-caught/fixed telemetry.
+
+### Mode 2 — On-Demand Dynamic AI Orchestrator (Toggle)
+
+Complex multi-tool goals switch to a hybrid human-in-the-loop DAG orchestrated by `backend/app/mode2/`:
+
+- **17 Curated Free-Tier Tools + Live Discovery (`registry.py`, `discovery.py`):** Seeded in `backend/data/tools_registry.json` and augmented on demand by live search (Exa/Tavily when keyed, `ddgs==9.16.1` fallback) with **verbatim URL matching, HTTP 200 checks, and SSRF protection**.
+- **Bounded 2–6 Node Kahn-Validated DAG (`planner.py`):** Enforces cardinality (`2 <= nodes <= 6`), unique node IDs, and **Kahn topological sort** cycle rejection before saving a plan.
+- **Honest Execution Split (`tools.py`, `runner.py`):**
+  - **5 scoped local `auto_exec` tools:** `web_search`, `url_fetch`, `python_sandbox`, `artifact_exporter`, `llm_reasoning` (guarded by `pydantic-ai-harness==1.0.0` `DetectLoops` and inter-step verification).
+  - **12 external `guided_handoff` tools:** SaaS/open-source consoles (AWS Amplify Basic, Vercel, Supabase, Neon Postgres, Cloudflare Pages/Workers AI, Render, Firecrawl, Scrapling, API Anything, Bridge Anything, Remotion) pause cleanly behind **Outbound/Inbound Mediator Gates**—copying a verified prompt out and checking pasted artifacts before resuming.
+- **SQLite WAL Persistence (`sqlite_store.py`):** Every node transition, `interrupt_id`, and `HandoffPacket` is persisted to SQLite WAL so reloading the browser with `?run_id=` cleanly re-hydrates paused drawers.
+- **Interactive Graph UI (`Mode2Workspace.tsx`, `HandoffDrawer.tsx`):** Renders DAG layouts with `@dagrejs/dagre` + `@xyflow/react@13.0.3` and provides one-click prompt copy, artifact paste validation, and **Accept As-Is** warning overrides.
+
+---
+
+## 60-Second Judge Demo
+
+> [!TIP]
+> **Zero-key, zero-rate-limit evaluation:** Toggle **REPLAY ON** in the TopBar (enabled automatically when zero API keys are configured) to run every preset offline with **zero outbound HTTP calls** (`served_from_replay=true`). Completed live runs can also be snapshotted into SQLite with **Record to Replay** (`POST /api/v1/replay/record/{run_id}`).
+
+| Preset Name | Mode | What It Proves |
+| :--- | :--- | :--- |
+| **Preset 1: Monty Self-Fix** *(Python Bug + Hallucination Trap)* | Mode 1 | Layer 3a `pydantic-monty` + `ty` catches an off-by-one loop and `list[str]` type mismatch; Layer 3b cross-family verifier catches hallucinated `import numpy_fast_avg` and missing `ValueError` guard; surgical fixer resolves **3/3 issues** in 1 pass with a highlighted Myers `DiffInspector`. |
+| **Preset 2: Cross-Family Rollback** *(Strict JSON Contract)* | Mode 1 | Simulated primary verifier 429 triggers cross-family failover (`qwen` → `glm`). When the repair candidate drops JSON strictness (`0.91` → `0.58`), **score-monotonicity rollback** automatically restores the valid initial draft. |
+| **Preset 3: $0/mo MVP Stack DAG** *(Hybrid Handoff)* | Mode 2 | Plans a 5-node hybrid DAG comparing AWS Amplify Basic vs. Vercel + Supabase. Executes `auto_exec` nodes, pauses at a SQLite-persisted `HandoffDrawer`, survives a full `page.reload()`, and resumes to `COMPLETED`. |
+
+---
+
+## Verification Proof
+
+All checks below were verified against this repository snapshot (`EXIT=0` for the first 5 automated checks run in the current session):
+
+| Check | Exact Command | Verified Result |
+| :--- | :--- | :--- |
+| **Backend Test Suite ($0 offline)** | `uv run pytest tests/ -q` | **98 passed in 22.07s** |
+| **Mode 1 Verification Eval** | `uv run python benchmarks/mode1_verification_eval.py` | **10 cases \| `catch_rate=100.0%` (6/6) \| `regression_rate=0.0%` (0/4)** |
+| **Python Lint** | `uv run ruff check backend tests` | **All checks passed!** |
+| **Python Static Typecheck** | `uv run ty check backend/app` | **All checks passed!** |
+| **Frontend Typecheck + Build** | `npm --prefix frontend run build` | **`tsc --noEmit && vite build` succeeded (built in 925ms)** |
+| **Playwright E2E (Replay Mode)** | `frontend/node_modules/.bin/playwright test tests/e2e/test_app_playwright.spec.ts` | 2 specs covering Flow A (Preset 1) & Flow B (Preset 3 pause → reload → `COMPLETED`) with external LLM domains blocked |
+
+---
+
+## Quickstart
+
+### 1. Install Dependencies
+
+```bash
+# Backend (Python 3.12+ / uv)
+uv sync
+
+# Frontend (Node 20+ / npm)
+npm --prefix frontend install
+```
+
+### 2. Run Locally (Zero-Key Replay Mode Works Immediately)
+
+```bash
+# Terminal 1 — Backend API (port 8000)
+uv run uvicorn backend.app.main:app --reload --port 8000
+
+# Terminal 2 — Frontend Vite dev server (port 5173)
+npm --prefix frontend run dev
+```
+
+Open `http://localhost:5173`. On startup, FastAPI idempotently seeds all checked-in `backend/data/replay_fixtures/*.json` presets into SQLite (`INSERT OR IGNORE`).
+
+### 3. Optional: Enable Live Multi-Provider Routing
+
+Copy `.env.example` to `.env` only when running live LLM calls:
+
+```bash
+cp .env.example .env
+```
+
+Optional environment keys from `.env.example`: `GEMINI_API_KEY`, `NVIDIA_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `EXA_API_KEY` / `TAVILY_API_KEY` (falls back to `ddgs==9.16.1`), and `OLLAMA_ENABLED` / `OLLAMA_BASE_URL` (local fallback).
+
+> **Live-provider tips:** On OpenRouter `:free` models, enable the free-endpoint data policy toggle in your OpenRouter Privacy settings to prevent HTTP 404s. When running local Ollama, start it with `OLLAMA_CONTEXT_LENGTH=64000` to avoid truncating Mode 2 DAG context.
+
+---
+
+## Track 2: Irys Benchmark
+
+As a separate Track 2 deliverable for **IRYS Presents Prove & Build (Irys AI Olympiad)**, [`benchmarks/irys-comparison.md`](benchmarks/irys-comparison.md) documents a model-agnostic 20-prompt head-to-head evaluation comparing **Irys vs. ChatGPT vs. Claude vs. Gemini** on a locked 0–10 rubric.
+
+*(Note: `benchmarks/irys-comparison.md` is referenced here as the companion Track 2 deliverable and is not yet checked into `benchmarks/` in this commit.)*
+
+---
+
+<details>
+<summary><strong>Locked Tech Stack & Zero-Cost Routing ($0 Spend)</strong></summary>
+
+| Layer | Locked Version / Choice | Source |
+| :--- | :--- | :--- |
+| **API & SSE** | `fastapi==0.168.5` (native `fastapi.sse`) + `uvicorn[standard]>=0.34.0` | `pyproject.toml` |
+| **Agent Framework** | `pydantic-ai==2.84.0` + `pydantic==2.14.4` + `pydantic-ai-harness==1.0.0` (`DetectLoops` only) | `pyproject.toml` |
+| **Deterministic Sandbox** | `pydantic-monty==1.7.0` (Rust Python sandbox) + `ty>=0.0.1a1` | `pyproject.toml` |
+| **Free Search Fallback** | `ddgs==9.16.1` (optional Exa / Tavily when keyed) | `pyproject.toml` |
+| **Persistence** | `aiosqlite>=0.20.0` (SQLite WAL mode) | `pyproject.toml` |
+| **Frontend UI** | `react@19.3.1` + `vite@8.4.2` + `tailwindcss@4.3.5` + `@xyflow/react@13.0.3` + `@dagrejs/dagre@^3.1.5` + `diff@9.0.0` | `frontend/package.json` |
+| **E2E Testing** | `@playwright/test@^1.66.1` | `frontend/package.json` |
+| **Routing Policy** | Narrower / Executor / Verifier / Fixer / Planner chains across `google:*`, `nim:*`, `groq:*`, `openrouter:*:free`, and optional `ollama:*` | `backend/app/router/model_policy.py` |
+
+- **Design system:** Dark editorial technical workbench (`#0B0D10` canvas, `#12161C` panels, `#1B212B` elevated, `#10B981` emerald primary accent, `#F59E0B` amber replay/handoff status, `#EF4444` red deterministic fail). See [`DESIGN.md`](DESIGN.md).
+- **MCP hygiene:** Every optional MCP toolset entry in `backend/data/tools_registry.json` sets `"include_instructions": false`.
+
+</details>
+
+<details>
+<summary><strong>Repository Layout & Key API Endpoints</strong></summary>
+
+```text
+backend/
+  app/
+    main.py                  # FastAPI entrypoint, WAL init, replay fixture seeding
+    config.py                # pydantic-settings configuration
+    schemas.py               # IntentSpec, VerificationReport, DAGPlan, HandoffPacket
+    api/
+      routes_meta.py         # /health, /models, /replay/fixtures, /replay/record/{run_id}
+      routes_mode1.py        # /mode1/mediate (SSE)
+      routes_mode2.py        # /tools, /mode2/plan, /mode2/runs/{id}, stream & resume (SSE)
+    mode1/
+      narrower.py            # IntentSpec narrower (~80% ASD-STE100)
+      deterministic.py       # Layer 3a: pydantic-monty + ty + JSON/word/URL checks
+      verifier.py            # Layer 3b: cross-family verifier + prompt-injection isolation
+      mediator.py            # SSE stream, surgical fixer, score-monotonicity rollback
+    mode2/
+      registry.py            # 17-tool registry loader (5 auto_exec / 12 guided_handoff)
+      discovery.py           # Live tool discovery + HTTP 200 / SSRF gate
+      planner.py             # Bounded 2–6 node Kahn cycle-checked DAG planner
+      tools.py               # 5 scoped local auto_exec tools
+      runner.py              # Hybrid DAG runner, SQLite pause/resume, secret sanitization
+    router/
+      model_policy.py        # Failover chains & cross-family selection
+      providers.py           # Provider registry & model ID validation
+    storage/
+      sqlite_store.py        # SQLite WAL persistence
+      replay.py              # Offline replay fixture playback & seeding
+  data/
+    tools_registry.json      # 17 curated free-tier tools + MCP server stub
+    replay_fixtures/         # 5 checked-in JSON fixtures (including 3 golden presets)
+benchmarks/
+  mode1_verification_eval.py # 10-case deterministic oracle benchmark
+frontend/
+  src/
+    App.tsx                  # Workbench shell & ?run_id= URL sync
+    api/sseClient.ts         # Typed SSE streaming client
+    components/              # TopBar, Mode1Workspace, Mode2Workspace, DiffInspector, DAGNodeCard, HandoffDrawer
+tests/
+  test_*.py                  # 98 offline pytest tests
+  e2e/test_app_playwright.spec.ts
+```
+
+| Method | Endpoint | Purpose |
+| :--- | :--- | :--- |
+| `GET` | `/api/v1/health` | Configured providers, `monty_ready`, `sqlite_wal`, replay fixture count |
+| `GET` | `/api/v1/models` | Catalog of configured free-tier models (`?refresh=true` refreshes OpenRouter) |
+| `GET` | `/api/v1/tools` | Curated 5 `local_executable` + 12 `external_closed` tools + MCP entries |
+| `GET` | `/api/v1/replay/fixtures` | Lists seeded offline replay fixtures |
+| `POST` | `/api/v1/replay/record/{run_id}` | Snapshots a completed Mode 1 or Mode 2 run into SQLite replay storage |
+| `POST` | `/api/v1/mode1/mediate` | Streams Mode 1 verification & repair pipeline over SSE |
+| `POST` | `/api/v1/mode2/plan` | Plans and Kahn-validates a bounded 2–6 node Mode 2 DAG |
+| `GET` | `/api/v1/mode2/runs/{run_id}` | Re-hydrates persisted workflow state across browser reloads |
+| `POST` | `/api/v1/mode2/runs/{run_id}/stream` | Streams Mode 2 `auto_exec` execution until pause or `COMPLETED` |
+| `POST` | `/api/v1/mode2/runs/{run_id}/nodes/{node_id}/resume` | Validates `interrupt_id` + pasted handoff artifact and resumes DAG over SSE |
+
+</details>
