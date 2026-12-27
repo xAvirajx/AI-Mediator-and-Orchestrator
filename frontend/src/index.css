@@ -1,5 +1,6 @@
 @layer base, xyflow, utilities;
 @import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
 
 @layer base {
   html,
@@ -14,4 +15,20 @@
   .font-mono {
     font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
+}
+
+.react-flow {
+  --xy-background-color: #0B0D10;
+  --xy-edge-stroke: #3A4659;
+  --xy-edge-stroke-selected: #10B981;
+  --xy-controls-button-background-color: #12161C;
+  --xy-controls-button-background-color-hover: #1B212B;
+  --xy-controls-button-color: #9AA4B2;
+  --xy-controls-button-color-hover: #F3F5F8;
+  --xy-controls-button-border-color: #262F3D;
+  --xy-attribution-background-color: transparent;
+}
+
+.react-flow__attribution {
+  display: none;
 }

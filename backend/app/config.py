@@ -16,11 +16,14 @@ class Settings(BaseSettings):
     nvidia_api_key: str = ""
     groq_api_key: str = ""
     openrouter_api_key: str = ""
+    exa_api_key: str = ""
+    tavily_api_key: str = ""
     ollama_base_url: str = "http://127.0.0.1:11434/v1"
     ollama_enabled: bool = False
 
     sqlite_db_path: str = "backend/data/mediator.db"
     replay_fixtures_dir: str = "backend/data/replay_fixtures"
+    tools_registry_path: str = "backend/data/tools_registry.json"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     nim_base_url: str = "https://integrate.api.nvidia.com/v1"

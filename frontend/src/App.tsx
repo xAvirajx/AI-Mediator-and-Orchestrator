@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import { fetchHealth, fetchModels } from './api/sseClient'
 import { Mode1Workspace } from './components/Mode1Workspace'
-import { TopBar } from './components/TopBar'
+import { Mode2Workspace } from './components/Mode2Workspace'
+import { TopBar, type ActiveMode } from './components/TopBar'
 import type { ModelInfo } from './types/contracts'
 
 const DEFAULT_MODEL = 'nim:qwen/qwen4-35b-a3b'
 
 export function App() {
+  const [activeMode, setActiveMode] = useState<ActiveMode>('mode1')
   const [models, setModels] = useState<ModelInfo[]>([])
   const [selectedModel, setSelectedModel] = useState(DEFAULT_MODEL)
   const [replayMode, setReplayMode] = useState(true)
@@ -41,6 +43,8 @@ export function App() {
   return (
     <div className="flex min-h-screen flex-col bg-[#0B0D10] text-[#F3F5F8]">
       <TopBar
+        activeMode={activeMode}
+        onSelectMode={setActiveMode}
         models={models}
         selectedModel={selectedModel}
         onSelectModel={setSelectedModel}
@@ -48,7 +52,11 @@ export function App() {
         onToggleReplay={() => setReplayMode((prev) => !prev)}
         providersConfigured={providersConfigured}
       />
-      <Mode1Workspace selectedModel={selectedModel} replayMode={replayMode} />
+      {activeMode === 'mode1' ? (
+        <Mode1Workspace selectedModel={selectedModel} replayMode={replayMode} />
+      ) : (
+        <Mode2Workspace selectedModel={selectedModel} replayMode={replayMode} />
+      )}
     </div>
   )
 }

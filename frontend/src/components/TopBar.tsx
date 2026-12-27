@@ -1,6 +1,10 @@
 import type { ModelInfo } from '../types/contracts'
 
+export type ActiveMode = 'mode1' | 'mode2'
+
 interface TopBarProps {
+  activeMode: ActiveMode
+  onSelectMode: (mode: ActiveMode) => void
   models: ModelInfo[]
   selectedModel: string
   onSelectModel: (modelId: string) => void
@@ -10,6 +14,8 @@ interface TopBarProps {
 }
 
 export function TopBar({
+  activeMode,
+  onSelectMode,
   models,
   selectedModel,
   onSelectModel,
@@ -19,7 +25,7 @@ export function TopBar({
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-10 border-b border-[#262F3D] bg-[#0B0D10]/95 backdrop-blur-sm">
-      <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
+      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
         <div className="flex items-center gap-3">
           <div className="flex h-7 w-7 items-center justify-center rounded border border-[#10B981]/40 bg-[#10B981]/10">
             <span className="h-2.5 w-2.5 rounded-full bg-[#10B981]" />
@@ -29,20 +35,44 @@ export function TopBar({
               AI Verification Mediator
             </h1>
             <span className="hidden rounded border border-[#262F3D] bg-[#12161C] px-1.5 py-0.5 font-mono text-[10px] text-[#9AA4B2] sm:inline">
-              MODE 1 · SLICE 2
+              {activeMode === 'mode1' ? 'MODE 1 · SLICE 2' : 'MODE 2 · SLICE 3'}
             </span>
           </div>
         </div>
 
         <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            disabled
-            title="Mode 2 unlocks in a later slice"
-            className="hidden cursor-not-allowed rounded border border-[#262F3D] bg-[#12161C] px-2.5 py-1.5 text-xs font-medium text-[#667085] md:inline-flex"
+          <div
+            role="tablist"
+            aria-label="Workspace mode"
+            className="inline-flex rounded border border-[#262F3D] bg-[#12161C] p-0.5"
           >
-            Mode 2 DAG (locked)
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeMode === 'mode1'}
+              onClick={() => onSelectMode('mode1')}
+              className={`rounded-sm px-2.5 py-1 font-mono text-[11px] font-medium transition-colors duration-150 ${
+                activeMode === 'mode1'
+                  ? 'bg-[#1B212B] text-[#10B981]'
+                  : 'text-[#9AA4B2] hover:text-[#F3F5F8]'
+              }`}
+            >
+              Mode 1
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeMode === 'mode2'}
+              onClick={() => onSelectMode('mode2')}
+              className={`rounded-sm px-2.5 py-1 font-mono text-[11px] font-medium transition-colors duration-150 ${
+                activeMode === 'mode2'
+                  ? 'bg-[#1B212B] text-[#10B981]'
+                  : 'text-[#9AA4B2] hover:text-[#F3F5F8]'
+              }`}
+            >
+              Mode 2 DAG
+            </button>
+          </div>
 
           <label className="sr-only" htmlFor="executor-model-select">
             Executor model
@@ -51,7 +81,7 @@ export function TopBar({
             id="executor-model-select"
             value={selectedModel}
             onChange={(e) => onSelectModel(e.target.value)}
-            className="max-w-[220px] rounded border border-[#262F3D] bg-[#12161C] px-2.5 py-1.5 font-mono text-xs text-[#F3F5F8] transition-colors duration-150 hover:border-[#3A4659] focus:border-[#10B981] focus:outline-none sm:max-w-[260px]"
+            className="max-w-[200px] rounded border border-[#262F3D] bg-[#12161C] px-2.5 py-1.5 font-mono text-xs text-[#F3F5F8] transition-colors duration-150 hover:border-[#3A4659] focus:border-[#10B981] focus:outline-none sm:max-w-[240px]"
           >
             {models.length === 0 ? (
               <option value={selectedModel}>{selectedModel}</option>

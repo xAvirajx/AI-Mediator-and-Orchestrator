@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.api.routes_meta import router as meta_router
 from backend.app.api.routes_mode1 import router as mode1_router
+from backend.app.api.routes_mode2 import router as mode2_router
 from backend.app.config import get_settings
 from backend.app.mode1.deterministic import close_monty_pool, init_monty_pool
 from backend.app.storage.replay import seed_replay_fixtures
@@ -45,6 +46,7 @@ def create_app() -> FastAPI:
     )
     app.include_router(meta_router)
     app.include_router(mode1_router)
+    app.include_router(mode2_router)
     return app
 
 

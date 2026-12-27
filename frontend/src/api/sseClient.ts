@@ -4,7 +4,10 @@ import type {
   MediatorResult,
   Mode1MediateRequest,
   Mode1SSEHandlers,
+  Mode2PlanRequest,
+  Mode2PlanResponse,
   ModelInfo,
+  ToolsRegistryResponse,
 } from '../types/contracts'
 
 export async function fetchHealth(): Promise<HealthResponse> {
@@ -18,6 +21,35 @@ export async function fetchModels(refresh = false): Promise<ModelInfo[]> {
   if (!res.ok) throw new Error(`Models fetch failed: HTTP ${res.status}`)
   const data = (await res.json()) as { models: ModelInfo[] }
   return data.models
+}
+
+export async function fetchToolsRegistry(): Promise<ToolsRegistryResponse> {
+  const res = await fetch('/api/v1/tools')
+  if (!res.ok) throw new Error(`Tools registry fetch failed: HTTP ${res.status}`)
+  return res.json() as Promise<ToolsRegistryResponse>
+}
+
+export async function postMode2Plan(
+  body: Mode2PlanRequest,
+  signal?: AbortSignal,
+): Promise<Mode2PlanResponse> {
+  const res = await fetch('/api/v1/mode2/plan', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  })
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`
+    try {
+      const errBody = (await res.json()) as { detail?: string }
+      if (errBody.detail) detail = errBody.detail
+    } catch {
+      // Keep status fallback.
+    }
+    throw new Error(detail)
+  }
+  return res.json() as Promise<Mode2PlanResponse>
 }
 
 export async function streamMode1Mediate(

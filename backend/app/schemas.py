@@ -95,3 +95,64 @@ class MediatorResult(BaseModel):
     total_tokens_in: int = Field(default=0, ge=0)
     total_tokens_out: int = Field(default=0, ge=0)
     served_from_replay: bool = False
+
+
+class ToolRegistryEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(..., pattern=r"^[a-z0-9_-]{2,48}$")
+    name: str = Field(..., min_length=2, max_length=100)
+    category: str = Field(..., min_length=2, max_length=60)
+    execution_mode: Literal["auto_exec", "guided_handoff"]
+    url: str = Field(..., min_length=8, max_length=500)
+    free_tier_summary: str = Field(..., min_length=5, max_length=400)
+    strengths: list[str] = Field(..., min_length=1, max_length=6)
+    tradeoffs: list[str] = Field(..., min_length=1, max_length=6)
+
+
+class DiscoveredToolSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., min_length=1, max_length=120)
+    url: str = Field(..., min_length=8, max_length=500)
+    snippet: str = Field(default="", max_length=600)
+    provider: Literal["exa", "tavily", "ddgs", "registry"]
+    http_status: int = Field(default=200, ge=100, le=599)
+
+
+class DAGNode(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    node_id: str = Field(..., pattern=r"^[a-z0-9_-]{2,32}$")
+    title: str = Field(..., min_length=2, max_length=120)
+    execution_mode: Literal["auto_exec", "guided_handoff"]
+    tool_id: str = Field(..., pattern=r"^[a-z0-9_-]{2,48}$")
+    tool_name: str = Field(..., min_length=2, max_length=100)
+    rationale: str = Field(..., min_length=5, max_length=400)
+    dependencies: list[str] = Field(default_factory=list)
+    official_url: str | None = Field(default=None, max_length=500)
+    outbound_prompt_preview: str = Field(..., min_length=10, max_length=2500)
+    expected_output_format: Literal[
+        "markdown", "json", "python_code", "plain_text", "artifact_url_or_text"
+    ] = "markdown"
+
+
+class DAGEdge(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: str = Field(..., pattern=r"^[a-z0-9_-]{2,32}$")
+    target: str = Field(..., pattern=r"^[a-z0-9_-]{2,32}$")
+
+
+class DAGPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    plan_id: str = Field(..., min_length=3, max_length=64)
+    user_goal: str = Field(..., min_length=5, max_length=4000)
+    workflow_title: str = Field(..., min_length=3, max_length=120)
+    goal_summary: str = Field(..., min_length=5, max_length=400)
+    nodes: list[DAGNode] = Field(..., min_length=2, max_length=6)
+    edges: list[DAGEdge] = Field(default_factory=list)
+    discovered_tools: list[DiscoveredToolSource] = Field(default_factory=list)
+    served_from_replay: bool = False
+    planner_model: str | None = None

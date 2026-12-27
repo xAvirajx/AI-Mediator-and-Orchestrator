@@ -1,0 +1,274 @@
+[
+  {
+    "id": "web_search",
+    "name": "Web Search",
+    "category": "local_research",
+    "execution_mode": "auto_exec",
+    "url": "https://pypi.org/project/ddgs/",
+    "free_tier_summary": "Free local meta-search chain (Exa/Tavily when keyed, ddgs==9.16.1 fallback).",
+    "strengths": [
+      "Zero mandatory API key via ddgs fallback",
+      "Returns verbatim source URLs for anti-hallucination checks"
+    ],
+    "tradeoffs": [
+      "Rate-limited on heavy bursts without Exa or Tavily keys",
+      "Snippet depth is shallower than dedicated scraping"
+    ]
+  },
+  {
+    "id": "url_fetch",
+    "name": "URL Fetch (Jina Reader)",
+    "category": "local_research",
+    "execution_mode": "auto_exec",
+    "url": "https://r.jina.ai",
+    "free_tier_summary": "Free HTTPS fetch with r.jina.ai markdown extraction for public pages.",
+    "strengths": [
+      "Clean markdown extraction from documentation pages",
+      "Fast HTTP timeout enforcement inside local backend"
+    ],
+    "tradeoffs": [
+      "Cannot read authenticated dashboards or JS-heavy SPAs behind anti-bot gates",
+      "No persistent browser cookies or interactive clicking"
+    ]
+  },
+  {
+    "id": "python_sandbox",
+    "name": "Python Sandbox (Monty)",
+    "category": "local_compute",
+    "execution_mode": "auto_exec",
+    "url": "https://github.com/pydantic/monty",
+    "free_tier_summary": "Free local deterministic Python execution and static checks via pydantic-monty.",
+    "strengths": [
+      "Deterministic verification of generated calculations and cost tables",
+      "Fast isolated execution with no external network access"
+    ],
+    "tradeoffs": [
+      "Restricted to standard sandboxed Python without pip installs or network calls",
+      "Not suited for long-running background jobs"
+    ]
+  },
+  {
+    "id": "artifact_exporter",
+    "name": "Artifact Exporter",
+    "category": "local_output",
+    "execution_mode": "auto_exec",
+    "url": "https://developer.mozilla.org/en-US/docs/Web/API/Blob",
+    "free_tier_summary": "Free local export of structured markdown, JSON, and comparison matrices.",
+    "strengths": [
+      "Instant deterministic formatting with zero API cost",
+      "Produces copy-ready architecture specs and checklists"
+    ],
+    "tradeoffs": [
+      "No live publishing to external CMS or cloud storage without user action",
+      "Output remains local to the workbench session"
+    ]
+  },
+  {
+    "id": "llm_reasoning",
+    "name": "LLM Reasoning",
+    "category": "local_synthesis",
+    "execution_mode": "auto_exec",
+    "url": "https://ai.pydantic.dev",
+    "free_tier_summary": "Free-tier multi-provider routing across Google AI Studio, NVIDIA NIM, Groq, OpenRouter :free, and Ollama.",
+    "strengths": [
+      "Automatic failover across distinct model families",
+      "Structured output validation via Pydantic AI ToolOutput"
+    ],
+    "tradeoffs": [
+      "Subject to free-tier RPM/RPD quotas across providers",
+      "Requires external verification for live pricing and factual claims"
+    ]
+  },
+  {
+    "id": "firecrawl",
+    "name": "Firecrawl",
+    "category": "web_extraction",
+    "execution_mode": "guided_handoff",
+    "url": "https://www.firecrawl.dev",
+    "free_tier_summary": "Free hobby tier with limited monthly page-crawl credits for LLM-ready markdown.",
+    "strengths": [
+      "Renders JS-heavy documentation sites into clean markdown",
+      "Supports structured extraction schemas and full-site crawling"
+    ],
+    "tradeoffs": [
+      "Requires external account API key and monthly credit management",
+      "Closed SaaS service executed via guided handoff"
+    ]
+  },
+  {
+    "id": "scrapling",
+    "name": "Scrapling",
+    "category": "web_extraction",
+    "execution_mode": "guided_handoff",
+    "url": "https://github.com/D4Vinci/Scrapling",
+    "free_tier_summary": "Open-source Python adaptive scraper with TLS fingerprinting and self-healing selectors.",
+    "strengths": [
+      "Adaptive selectors survive minor target DOM changes",
+      "Optional stealth fetch mode and lazy MCP integration"
+    ],
+    "tradeoffs": [
+      "Heavy local browser dependencies when Playwright/Patchright mode is enabled",
+      "Must run outside the core MVP runtime per metadata-only guardrail"
+    ]
+  },
+  {
+    "id": "api_anything",
+    "name": "API Anything",
+    "category": "api_integration",
+    "execution_mode": "guided_handoff",
+    "url": "https://github.com/goodnight000/api-anything",
+    "free_tier_summary": "Open-source tool that converts authorized frontend network calls into reusable HTTP APIs.",
+    "strengths": [
+      "Avoids brittle browser-clicking loops for repetitive web workflows",
+      "Self-heals endpoint bindings when web clients update"
+    ],
+    "tradeoffs": [
+      "Only safe for endpoints the user is explicitly authorized to access",
+      "Requires human review and credential handling outside this app"
+    ]
+  },
+  {
+    "id": "bridge_anything",
+    "name": "Bridge Anything",
+    "category": "api_integration",
+    "execution_mode": "guided_handoff",
+    "url": "https://github.com/duozokker/bridge-anything",
+    "free_tier_summary": "Open-source agent skill that creates REST, CLI, or MCP bridges for software lacking APIs.",
+    "strengths": [
+      "Unlocks legacy or internal tools without native webhooks",
+      "Produces inspectable bridge scaffolding"
+    ],
+    "tradeoffs": [
+      "Generated bridge code requires manual security auditing",
+      "Must keep any resulting MCP server lazy with include_instructions=False"
+    ]
+  },
+  {
+    "id": "cloudflare_workers_ai",
+    "name": "Cloudflare Workers AI",
+    "category": "ai_inference",
+    "execution_mode": "guided_handoff",
+    "url": "https://developers.cloudflare.com/workers-ai/",
+    "free_tier_summary": "10,000 free Neurons/day resetting at 00:00 UTC with hard stop and no surprise bills.",
+    "strengths": [
+      "Hard daily cap protects $0/mo budgets",
+      "OpenAI-compatible endpoint deployed at Cloudflare edge"
+    ],
+    "tradeoffs": [
+      "Requires Cloudflare account token outside this workspace",
+      "Smaller free model catalog than multi-provider routers"
+    ]
+  },
+  {
+    "id": "aws_amplify_basic",
+    "name": "AWS Amplify Basic",
+    "category": "cloud_hosting",
+    "execution_mode": "guided_handoff",
+    "url": "https://aws.amazon.com/amplify/",
+    "free_tier_summary": "12-month AWS Free Tier allowance for build minutes, hosting GB, and Amplify backend primitives.",
+    "strengths": [
+      "Tight integration with IAM, Cognito, DynamoDB, and S3",
+      "Predictable path to full AWS production services"
+    ],
+    "tradeoffs": [
+      "Free tier requires AWS account with billing card and expires after 12 months",
+      "Steeper IAM/budget setup to enforce hard $0/mo caps"
+    ]
+  },
+  {
+    "id": "vercel",
+    "name": "Vercel",
+    "category": "cloud_hosting",
+    "execution_mode": "guided_handoff",
+    "url": "https://vercel.com",
+    "free_tier_summary": "Hobby plan at $0/mo for non-commercial personal projects with Git previews and edge CDN.",
+    "strengths": [
+      "Zero-config Vite/React and Next.js deployments with PR previews",
+      "Hard non-commercial hobby limits prevent unexpected hosting bills"
+    ],
+    "tradeoffs": [
+      "Hobby tier prohibits commercial production workloads",
+      "No built-in persistent relational database"
+    ]
+  },
+  {
+    "id": "supabase",
+    "name": "Supabase",
+    "category": "database_auth",
+    "execution_mode": "guided_handoff",
+    "url": "https://supabase.com",
+    "free_tier_summary": "Free tier includes 2 active projects, 500 MB Postgres, Auth MAUs, and 1 GB file storage.",
+    "strengths": [
+      "Managed Postgres, Row Level Security, Auth, and Storage in one console",
+      "Auto-generated REST and Realtime APIs speed up MVPs"
+    ],
+    "tradeoffs": [
+      "Free projects pause automatically after 7 days of inactivity",
+      "No point-in-time recovery backups on the free tier"
+    ]
+  },
+  {
+    "id": "remotion",
+    "name": "Remotion",
+    "category": "media_video",
+    "execution_mode": "guided_handoff",
+    "url": "https://www.remotion.dev",
+    "free_tier_summary": "Free license for individuals and small teams (up to 3 people) rendering programmatic React video.",
+    "strengths": [
+      "Build reproducible demo videos and animations directly in React/TypeScript",
+      "Deterministic frame-by-frame rendering with code review"
+    ],
+    "tradeoffs": [
+      "Commercial license required for larger teams",
+      "Local ffmpeg/headless Chromium rendering demands CPU and disk space"
+    ]
+  },
+  {
+    "id": "neon_postgres",
+    "name": "Neon Postgres",
+    "category": "database_auth",
+    "execution_mode": "guided_handoff",
+    "url": "https://neon.tech",
+    "free_tier_summary": "Free serverless Postgres plan with database branching, scale-to-zero, and fixed storage/compute caps.",
+    "strengths": [
+      "Instant copy-on-write database branches for PR environments",
+      "Standard Postgres protocol works with SQLAlchemy and asyncpg"
+    ],
+    "tradeoffs": [
+      "Cold starts after idle scale-to-zero pause",
+      "Separate auth service required compared to Supabase"
+    ]
+  },
+  {
+    "id": "cloudflare_pages",
+    "name": "Cloudflare Pages",
+    "category": "cloud_hosting",
+    "execution_mode": "guided_handoff",
+    "url": "https://pages.cloudflare.com",
+    "free_tier_summary": "Free unlimited static bandwidth and generous monthly builds with optional Workers integration.",
+    "strengths": [
+      "No surprise egress billing on static SPA deployments",
+      "Global edge network with instant rollbacks"
+    ],
+    "tradeoffs": [
+      "SSR and backend routes require Workers runtime constraints",
+      "External database needed for stateful apps"
+    ]
+  },
+  {
+    "id": "render",
+    "name": "Render",
+    "category": "cloud_hosting",
+    "execution_mode": "guided_handoff",
+    "url": "https://render.com",
+    "free_tier_summary": "Free web service instances (spin down on idle) and static sites for lightweight APIs.",
+    "strengths": [
+      "Simple Docker and Python FastAPI deployment from GitHub",
+      "Clear dashboard separating static, API, and database services"
+    ],
+    "tradeoffs": [
+      "Free API instances sleep after inactivity with slow cold starts",
+      "Free managed Postgres expires after 30 days"
+    ]
+  }
+]

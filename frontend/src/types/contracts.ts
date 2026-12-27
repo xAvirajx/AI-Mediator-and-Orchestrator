@@ -127,3 +127,78 @@ export interface Mode1SSEHandlers {
   onRunFinished?: (data: MediatorResult) => void
   onRunError?: (data: { error_type: string; message: string }) => void
 }
+
+export type ExecutionMode = 'auto_exec' | 'guided_handoff'
+
+export interface ToolRegistryEntry {
+  id: string
+  name: string
+  category: string
+  execution_mode: ExecutionMode
+  url: string
+  free_tier_summary: string
+  strengths: string[]
+  tradeoffs: string[]
+}
+
+export interface DiscoveredToolSource {
+  name: string
+  url: string
+  snippet: string
+  provider: 'exa' | 'tavily' | 'ddgs' | 'registry'
+  http_status: number
+}
+
+export interface DAGNodeSpec {
+  node_id: string
+  title: string
+  execution_mode: ExecutionMode
+  tool_id: string
+  tool_name: string
+  rationale: string
+  dependencies: string[]
+  official_url: string | null
+  outbound_prompt_preview: string
+  expected_output_format:
+    | 'markdown'
+    | 'json'
+    | 'python_code'
+    | 'plain_text'
+    | 'artifact_url_or_text'
+}
+
+export interface DAGEdgeSpec {
+  source: string
+  target: string
+}
+
+export interface DAGPlan {
+  plan_id: string
+  user_goal: string
+  workflow_title: string
+  goal_summary: string
+  nodes: DAGNodeSpec[]
+  edges: DAGEdgeSpec[]
+  discovered_tools: DiscoveredToolSource[]
+  served_from_replay: boolean
+  planner_model: string | null
+}
+
+export interface Mode2PlanRequest {
+  goal: string
+  executor_model?: string
+  allow_web_discovery?: boolean
+  replay_mode?: boolean
+  replay_fixture_id?: string
+}
+
+export interface Mode2PlanResponse {
+  plan_id: string
+  plan: DAGPlan
+  served_from_replay: boolean
+}
+
+export interface ToolsRegistryResponse {
+  tools: ToolRegistryEntry[]
+  local_auto_exec_ids: string[]
+}
