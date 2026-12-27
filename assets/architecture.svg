@@ -1,0 +1,360 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="760" viewBox="0 0 1280 760" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">System Architecture — Mode 1 Verification Mediator and Mode 2 Hybrid DAG Orchestrator</title>
+  <desc id="arch-desc">Horizontal left-to-right architectural blueprint showing Clients and API strip, Mode 1 Verification Mediator, Mode 2 Hybrid DAG Orchestrator, and Shared Persistence, Routing, and Replay Safety.</desc>
+
+  <defs>
+    <clipPath id="frameClip">
+      <rect x="0.5" y="0.5" width="1279" height="759" rx="14"/>
+    </clipPath>
+
+    <pattern id="bpGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="0.85" fill="#1F2937" fill-opacity="0.45"/>
+    </pattern>
+
+    <filter id="cardShadow" x="-8%" y="-12%" width="116%" height="135%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+
+    <marker id="arrowSky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#38BDF8"/>
+    </marker>
+    <marker id="arrowSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#94A3B8"/>
+    </marker>
+    <marker id="arrowEmerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#10B981"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#F59E0B"/>
+    </marker>
+    <marker id="arrowTeal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2DD4BF"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Frame -->
+  <rect x="0.5" y="0.5" width="1279" height="759" rx="14" fill="#0B0D10"/>
+  <g clip-path="url(#frameClip)">
+    <rect x="0" y="0" width="1280" height="760" fill="url(#bpGrid)"/>
+    <line x1="20" y1="1.5" x2="1260" y2="1.5" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="1"/>
+  </g>
+  <rect x="0.5" y="0.5" width="1279" height="759" rx="14" fill="none" stroke="#262F3D" stroke-width="1"/>
+
+  <!-- ================= HEADER BAR (y = 20..64) ================= -->
+  <g>
+    <text x="36" y="40" fill="#F9FAFB" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="18.5" font-weight="700" letter-spacing="-0.3">System Architecture</text>
+    <text x="36" y="59" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="12">Two-Mode Verification &amp; Hybrid DAG Orchestration — zero crossing pipelines</text>
+
+    <!-- 4 Legend Pills -->
+    <g font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="10" font-weight="600">
+      <rect x="650" y="31" width="136" height="24" rx="12" fill="#12161C" stroke="#262F3D" stroke-width="1"/>
+      <circle cx="664" cy="43" r="3.5" fill="#38BDF8"/>
+      <text x="674" y="46.5" fill="#CBD5E1">Clients / Routing</text>
+
+      <rect x="796" y="31" width="138" height="24" rx="12" fill="#12161C" stroke="#262F3D" stroke-width="1"/>
+      <circle cx="810" cy="43" r="3.5" fill="#10B981"/>
+      <text x="820" y="46.5" fill="#CBD5E1">Mode 1 · Mediator</text>
+
+      <rect x="944" y="31" width="154" height="24" rx="12" fill="#12161C" stroke="#262F3D" stroke-width="1"/>
+      <circle cx="958" cy="43" r="3.5" fill="#F59E0B"/>
+      <text x="968" y="46.5" fill="#CBD5E1">Mode 2 · Orchestrator</text>
+
+      <rect x="1108" y="31" width="136" height="24" rx="12" fill="#12161C" stroke="#262F3D" stroke-width="1"/>
+      <circle cx="1122" cy="43" r="3.5" fill="#2DD4BF"/>
+      <text x="1132" y="46.5" fill="#CBD5E1">SQLite WAL / Replay</text>
+    </g>
+  </g>
+
+  <line x1="36" y1="71" x2="1244" y2="71" stroke="#262F3D" stroke-opacity="0.65" stroke-width="1"/>
+
+  <!-- ================= BAND 1: CLIENTS & API STRIP (y = 84..164) ================= -->
+  <g>
+    <!-- Connectors Card 1 -> 2 -> 3 -> 4 -->
+    <line x1="311" y1="124" x2="343" y2="124" stroke="#38BDF8" stroke-width="1.6" marker-end="url(#arrowSky)"/>
+    <line x1="622" y1="124" x2="654" y2="124" stroke="#38BDF8" stroke-width="1.6" marker-end="url(#arrowSky)"/>
+    <line x1="933" y1="124" x2="965" y2="124" stroke="#94A3B8" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
+
+    <!-- Card 1: React 19 Workbench -->
+    <g filter="url(#cardShadow)">
+      <rect x="36" y="84" width="275" height="80" rx="10" fill="#12161C" stroke="#262F3D" stroke-width="1"/>
+      <rect x="36" y="96" width="3.5" height="56" rx="1.75" fill="#38BDF8"/>
+    </g>
+    <text x="54" y="108" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="13.5" font-weight="600">React 19 Workbench</text>
+    <rect x="54" y="117" width="154" height="19" rx="4" fill="#1B212B"/>
+    <text x="61" y="130" fill="#7DD3FC" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="10">App.tsx · Mode1 &amp; Mode2</text>
+    <text x="54" y="152" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="11">Toggle workspaces · ?run_id= sync</text>
+
+    <!-- Card 2: SSE Client -->
+    <g filter="url(#cardShadow)">
+      <rect x="347" y="84" width="275" height="80" rx="10" fill="#12161C" stroke="#262F3D" stroke-width="1"/>
+      <rect x="347" y="96" width="3.5" height="56" rx="1.75" fill="#38BDF8"/>
+    </g>
+    <text x="365" y="108" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="13.5" font-weight="600">SSE Client</text>
+    <rect x="365" y="117" width="88" height="19" rx="4" fill="#1B212B"/>
+    <text x="372" y="130" fill="#7DD3FC" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="10">sseClient.ts</text>
+    <text x="365" y="152" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="11">Typed stream &amp; handoff resume</text>
+
+    <!-- Card 3: FastAPI Native SSE -->
+    <g filter="url(#cardShadow)">
+      <rect x="658" y="84" width="275" height="80" rx="10" fill="#12161C" stroke="#262F3D" stroke-width="1"/>
+      <rect x="658" y="96" width="3.5" height="56" rx="1.75" fill="#94A3B8"/>
+    </g>
+    <text x="676" y="108" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="13.5" font-weight="600">FastAPI Native SSE</text>
+    <rect x="676" y="117" width="158" height="19" rx="4" fill="#1B212B"/>
+    <text x="683" y="130" fill="#CBD5E1" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="10">main.py · routes_meta.py</text>
+    <text x="676" y="152" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="11">WAL init · /health · /models</text>
+
+    <!-- Card 4: Mode 1 & Mode 2 APIs -->
+    <g filter="url(#cardShadow)">
+      <rect x="969" y="84" width="275" height="80" rx="10" fill="#12161C" stroke="#262F3D" stroke-width="1"/>
+      <rect x="969" y="96" width="3.5" height="56" rx="1.75" fill="#94A3B8"/>
+    </g>
+    <text x="987" y="108" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="13.5" font-weight="600">Mode 1 &amp; Mode 2 APIs</text>
+    <rect x="987" y="117" width="212" height="19" rx="4" fill="#1B212B"/>
+    <text x="994" y="130" fill="#CBD5E1" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="10">routes_mode1.py · routes_mode2.py</text>
+    <text x="987" y="152" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="11">Streaming SSE &amp; DAG endpoints</text>
+  </g>
+
+  <!-- Clean Trunk Connectors from Band 1 down to Mode 1 & Mode 2 (zero crossing!) -->
+  <!-- Trunk A: straight into Mode 1 top rail -->
+  <line x1="1068" y1="164" x2="1068" y2="190" stroke="#10B981" stroke-width="1.6" marker-end="url(#arrowEmerald)"/>
+  <rect x="946" y="169" width="114" height="17" rx="8.5" fill="#0B0D10" stroke="#10B981" stroke-opacity="0.35" stroke-width="0.8"/>
+  <text x="1003" y="181" text-anchor="middle" fill="#6EE7B7" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9">POST /mode1/mediate</text>
+
+  <!-- Trunk B: clean outer right margin channel down to Mode 2 (never crosses Mode 1!) -->
+  <path d="M 1188 164 L 1188 177 Q 1188 180 1192 180 L 1254 180 Q 1261 180 1261 187 L 1261 421 Q 1261 428 1254 428 L 1248 428" fill="none" stroke="#F59E0B" stroke-width="1.6" marker-end="url(#arrowAmber)"/>
+  <rect x="1126" y="169" width="102" height="17" rx="8.5" fill="#0B0D10" stroke="#F59E0B" stroke-opacity="0.38" stroke-width="0.8"/>
+  <text x="1177" y="181" text-anchor="middle" fill="#FCD34D" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9">POST /mode2/*</text>
+
+  <!-- ================= BAND 2: MODE 1 MEDIATOR (y = 194..370) ================= -->
+  <g>
+    <rect x="36" y="194" width="1208" height="176" rx="12" fill="#0E1318" stroke="#10B981" stroke-opacity="0.28" stroke-width="1"/>
+
+    <!-- Band 2 Header -->
+    <rect x="52" y="207" width="124" height="21" rx="10.5" fill="#0A261E" stroke="#10B981" stroke-opacity="0.45" stroke-width="0.9"/>
+    <circle cx="64" cy="217.5" r="2.6" fill="#10B981"/>
+    <text x="72" y="221" fill="#6EE7B7" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9.5" font-weight="600" letter-spacing="0.45">MODE 1 · DEFAULT</text>
+    <text x="188" y="222" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="13.5" font-weight="600">Direct Verification &amp; Self-Fixing Mediator</text>
+    <text x="1224" y="221" text-anchor="end" fill="#667085" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="10">Single-shot SSE pipeline · backend/app/mode1/</text>
+
+    <!-- Arrows between the 6 stages (y = 283) -->
+    <line x1="234" y1="283" x2="250" y2="283" stroke="#10B981" stroke-width="1.6" marker-end="url(#arrowEmerald)"/>
+    <line x1="432" y1="283" x2="448" y2="283" stroke="#10B981" stroke-width="1.6" marker-end="url(#arrowEmerald)"/>
+    <line x1="630" y1="283" x2="646" y2="283" stroke="#10B981" stroke-width="1.6" marker-end="url(#arrowEmerald)"/>
+    <line x1="828" y1="283" x2="844" y2="283" stroke="#10B981" stroke-width="1.6" marker-end="url(#arrowEmerald)"/>
+    <line x1="1026" y1="283" x2="1042" y2="283" stroke="#10B981" stroke-width="1.6" marker-end="url(#arrowEmerald)"/>
+
+    <!-- Stage 1: Intent Narrower -->
+    <g filter="url(#cardShadow)">
+      <rect x="56" y="242" width="178" height="82" rx="10" fill="#12161C" stroke="#262F3D" stroke-width="1"/>
+      <rect x="56" y="253" width="3" height="60" rx="1.5" fill="#10B981"/>
+    </g>
+    <text x="70" y="266" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="12.5" font-weight="600">Intent Narrower</text>
+    <rect x="70" y="275" width="78" height="19" rx="4" fill="#1B212B"/>
+    <text x="76" y="288" fill="#6EE7B7" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9.8">narrower.py</text>
+    <text x="70" y="311" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="10.4">IntentSpec · ASD-STE100</text>
+
+    <!-- Stage 2: Primary Executor -->
+    <g filter="url(#cardShadow)">
+      <rect x="254" y="242" width="178" height="82" rx="10" fill="#12161C" stroke="#262F3D" stroke-width="1"/>
+      <rect x="254" y="253" width="3" height="60" rx="1.5" fill="#10B981"/>
+    </g>
+    <text x="268" y="266" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="12.5" font-weight="600">Primary Executor</text>
+    <rect x="268" y="275" width="78" height="19" rx="4" fill="#1B212B"/>
+    <text x="274" y="288" fill="#6EE7B7" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9.8">mediator.py</text>
+    <text x="268" y="311" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="10.4">4-provider failover</text>
+
+    <!-- Stage 3: Layer 3a Oracle -->
+    <g filter="url(#cardShadow)">
+      <rect x="452" y="242" width="178" height="82" rx="10" fill="#12161C" stroke="#10B981" stroke-opacity="0.4" stroke-width="1"/>
+      <rect x="452" y="253" width="3" height="60" rx="1.5" fill="#10B981"/>
+    </g>
+    <text x="466" y="266" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="12.5" font-weight="600">Layer 3a Oracle</text>
+    <rect x="466" y="275" width="106" height="19" rx="4" fill="#1B212B"/>
+    <text x="472" y="288" fill="#6EE7B7" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9.8">deterministic.py</text>
+    <text x="466" y="311" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="10.4">Monty + ty + format</text>
+
+    <!-- Stage 4: Layer 3b Verifier -->
+    <g filter="url(#cardShadow)">
+      <rect x="650" y="242" width="178" height="82" rx="10" fill="#12161C" stroke="#10B981" stroke-opacity="0.4" stroke-width="1"/>
+      <rect x="650" y="253" width="3" height="60" rx="1.5" fill="#10B981"/>
+    </g>
+    <text x="664" y="266" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="12.5" font-weight="600">Layer 3b Verifier</text>
+    <rect x="664" y="275" width="78" height="19" rx="4" fill="#1B212B"/>
+    <text x="670" y="288" fill="#6EE7B7" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9.8">verifier.py</text>
+    <text x="664" y="311" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="10.4">family ≠ executor</text>
+
+    <!-- Stage 5: Fixer & Rollback -->
+    <g filter="url(#cardShadow)">
+      <rect x="848" y="242" width="178" height="82" rx="10" fill="#12161C" stroke="#F59E0B" stroke-opacity="0.38" stroke-width="1"/>
+      <rect x="848" y="253" width="3" height="60" rx="1.5" fill="#F59E0B"/>
+    </g>
+    <text x="862" y="266" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="12.5" font-weight="600">Fixer &amp; Rollback</text>
+    <rect x="862" y="275" width="78" height="19" rx="4" fill="#1B212B"/>
+    <text x="868" y="288" fill="#FCD34D" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9.8">mediator.py</text>
+    <text x="862" y="311" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="10.4">1 prose / 2 Monty cap</text>
+
+    <!-- Stage 6: DiffInspector UI -->
+    <g filter="url(#cardShadow)">
+      <rect x="1046" y="242" width="178" height="82" rx="10" fill="#12161C" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="1"/>
+      <rect x="1046" y="253" width="3" height="60" rx="1.5" fill="#38BDF8"/>
+    </g>
+    <text x="1060" y="266" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="12.5" font-weight="600">DiffInspector UI</text>
+    <rect x="1060" y="275" width="112" height="19" rx="4" fill="#1B212B"/>
+    <text x="1066" y="288" fill="#7DD3FC" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9.8">DiffInspector.tsx</text>
+    <text x="1060" y="311" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="10.4">diffLines + replay</text>
+
+    <!-- Curved dashed monotonicity feedback arc (Fixer & Rollback -> Layer 3a Oracle) -->
+    <path d="M 937 324 C 937 357, 541 357, 541 329" fill="none" stroke="#F59E0B" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrowAmber)"/>
+    <rect x="615" y="340" width="248" height="18" rx="9" fill="#0E1318" stroke="#F59E0B" stroke-opacity="0.4" stroke-width="0.8"/>
+    <text x="739" y="352.5" text-anchor="middle" fill="#FCD34D" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9.5" font-weight="500">monotonicity guard (score &gt;= prev)</text>
+  </g>
+
+  <!-- Clean Vertical Escalation Connector between Mode 1 and Mode 2 (below Intent Narrower) -->
+  <line x1="145" y1="324" x2="145" y2="394" stroke="#F59E0B" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrowAmber)"/>
+  <rect x="157" y="374" width="180" height="18" rx="9" fill="#0B0D10" stroke="#F59E0B" stroke-opacity="0.4" stroke-width="0.8"/>
+  <text x="247" y="386.5" text-anchor="middle" fill="#FCD34D" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9.5" font-weight="500">suggest_mode2_escalation</text>
+
+  <!-- ================= BAND 3: MODE 2 ORCHESTRATOR (y = 398..588) ================= -->
+  <g>
+    <rect x="36" y="398" width="1208" height="190" rx="12" fill="#12110E" stroke="#F59E0B" stroke-opacity="0.28" stroke-width="1"/>
+
+    <!-- Band 3 Header -->
+    <rect x="52" y="411" width="118" height="21" rx="10.5" fill="#261C09" stroke="#F59E0B" stroke-opacity="0.45" stroke-width="0.9"/>
+    <circle cx="64" cy="421.5" r="2.6" fill="#F59E0B"/>
+    <text x="72" y="425" fill="#FCD34D" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9.5" font-weight="600" letter-spacing="0.45">MODE 2 · TOGGLE</text>
+    <text x="182" y="426" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="13.5" font-weight="600">On-Demand Dynamic AI Orchestrator</text>
+    <text x="1224" y="425" text-anchor="end" fill="#667085" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="10">Bounded hybrid DAG · backend/app/mode2/</text>
+
+    <!-- Linear Arrows 1 -> 2 -> 3 -> 4 (y = 507) -->
+    <line x1="212" y1="507" x2="232" y2="507" stroke="#F59E0B" stroke-width="1.6" marker-end="url(#arrowAmber)"/>
+    <line x1="392" y1="507" x2="412" y2="507" stroke="#F59E0B" stroke-width="1.6" marker-end="url(#arrowAmber)"/>
+    <line x1="580" y1="507" x2="600" y2="507" stroke="#F59E0B" stroke-width="1.6" marker-end="url(#arrowAmber)"/>
+
+    <!-- Smooth Cubic Bezier Split Curves (Hybrid Runner -> auto_exec / guided_handoff) -->
+    <path d="M 760 507 C 779 507, 779 474, 794 474" fill="none" stroke="#10B981" stroke-width="1.6" marker-end="url(#arrowEmerald)"/>
+    <path d="M 760 507 C 779 507, 779 540, 794 540" fill="none" stroke="#F59E0B" stroke-width="1.6" marker-end="url(#arrowAmber)"/>
+
+    <!-- Smooth Cubic Bezier Merge Curves (auto_exec / guided_handoff -> React Flow v13) -->
+    <path d="M 1004 474 C 1023 474, 1023 507, 1038 507" fill="none" stroke="#10B981" stroke-width="1.6" marker-end="url(#arrowEmerald)"/>
+    <path d="M 1004 540 C 1023 540, 1023 507, 1038 507" fill="none" stroke="#F59E0B" stroke-width="1.6" marker-end="url(#arrowAmber)"/>
+
+    <!-- Node 1: Tool Registry -->
+    <g filter="url(#cardShadow)">
+      <rect x="56" y="466" width="156" height="82" rx="10" fill="#12161C" stroke="#262F3D" stroke-width="1"/>
+      <rect x="56" y="477" width="3" height="60" rx="1.5" fill="#F59E0B"/>
+    </g>
+    <text x="70" y="490" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="12.5" font-weight="600">Tool Registry</text>
+    <rect x="70" y="499" width="78" height="19" rx="4" fill="#1B212B"/>
+    <text x="76" y="512" fill="#FCD34D" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9.8">registry.py</text>
+    <text x="70" y="535" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="10.4">17 free-tier tools</text>
+
+    <!-- Node 2: Live Discovery -->
+    <g filter="url(#cardShadow)">
+      <rect x="236" y="466" width="156" height="82" rx="10" fill="#12161C" stroke="#262F3D" stroke-width="1"/>
+      <rect x="236" y="477" width="3" height="60" rx="1.5" fill="#F59E0B"/>
+    </g>
+    <text x="250" y="490" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="12.5" font-weight="600">Live Discovery</text>
+    <rect x="250" y="499" width="84" height="19" rx="4" fill="#1B212B"/>
+    <text x="256" y="512" fill="#FCD34D" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9.8">discovery.py</text>
+    <text x="250" y="535" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="10.4">HTTP 200 · SSRF gate</text>
+
+    <!-- Node 3: DAG Planner (2-6) -->
+    <g filter="url(#cardShadow)">
+      <rect x="416" y="466" width="164" height="82" rx="10" fill="#12161C" stroke="#F59E0B" stroke-opacity="0.35" stroke-width="1"/>
+      <rect x="416" y="477" width="3" height="60" rx="1.5" fill="#F59E0B"/>
+    </g>
+    <text x="430" y="490" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="12.5" font-weight="600">DAG Planner (2–6)</text>
+    <rect x="430" y="499" width="72" height="19" rx="4" fill="#1B212B"/>
+    <text x="436" y="512" fill="#FCD34D" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9.8">planner.py</text>
+    <text x="430" y="535" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="10.4">Kahn cycle check</text>
+
+    <!-- Node 4: Hybrid Runner -->
+    <g filter="url(#cardShadow)">
+      <rect x="604" y="466" width="156" height="82" rx="10" fill="#12161C" stroke="#F59E0B" stroke-opacity="0.35" stroke-width="1"/>
+      <rect x="604" y="477" width="3" height="60" rx="1.5" fill="#F59E0B"/>
+    </g>
+    <text x="618" y="490" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="12.5" font-weight="600">Hybrid Runner</text>
+    <rect x="618" y="499" width="66" height="19" rx="4" fill="#1B212B"/>
+    <text x="624" y="512" fill="#FCD34D" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9.8">runner.py</text>
+    <text x="618" y="535" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="10.4">Inter-Step Gate</text>
+
+    <!-- Node 5a (Top): auto_exec -->
+    <g filter="url(#cardShadow)">
+      <rect x="798" y="446" width="206" height="56" rx="10" fill="#12161C" stroke="#10B981" stroke-opacity="0.45" stroke-width="1"/>
+      <rect x="798" y="455" width="3" height="38" rx="1.5" fill="#10B981"/>
+    </g>
+    <text x="812" y="467" fill="#F3F5F8" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="11.5" font-weight="600">auto_exec</text>
+    <rect x="927" y="454" width="66" height="17" rx="4" fill="#0A261E" stroke="#10B981" stroke-opacity="0.35" stroke-width="0.7"/>
+    <text x="960" y="466" text-anchor="middle" fill="#6EE7B7" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9.2">tools.py</text>
+    <text x="812" y="488" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="10.4">5 scoped local tools</text>
+
+    <!-- Node 5b (Bottom): guided_handoff -->
+    <g filter="url(#cardShadow)">
+      <rect x="798" y="512" width="206" height="56" rx="10" fill="#12161C" stroke="#F59E0B" stroke-opacity="0.45" stroke-width="1"/>
+      <rect x="798" y="521" width="3" height="38" rx="1.5" fill="#F59E0B"/>
+    </g>
+    <text x="812" y="533" fill="#F3F5F8" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="11.2" font-weight="600">guided_handoff</text>
+    <rect x="923" y="520" width="70" height="17" rx="4" fill="#261C09" stroke="#F59E0B" stroke-opacity="0.35" stroke-width="0.7"/>
+    <text x="958" y="532" text-anchor="middle" fill="#FCD34D" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="8.7">Drawer UI</text>
+    <text x="812" y="554" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="10.4">Outbound / Inbound Gate</text>
+
+    <!-- Node 6: React Flow v13 -->
+    <g filter="url(#cardShadow)">
+      <rect x="1042" y="466" width="182" height="82" rx="10" fill="#12161C" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="1"/>
+      <rect x="1042" y="477" width="3" height="60" rx="1.5" fill="#38BDF8"/>
+    </g>
+    <text x="1056" y="490" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="12.5" font-weight="600">React Flow v13</text>
+    <rect x="1056" y="499" width="116" height="19" rx="4" fill="#1B212B"/>
+    <text x="1062" y="512" fill="#7DD3FC" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9.6">Mode2Workspace.tsx</text>
+    <text x="1056" y="535" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="10.4">?run_id= resume</text>
+  </g>
+
+  <!-- ================= BAND 4 CONNECTOR STUBS (y = 588..636) ================= -->
+  <g>
+    <line x1="230" y1="636" x2="230" y2="592" stroke="#38BDF8" stroke-width="1.5" marker-end="url(#arrowSky)"/>
+    <rect x="172" y="608" width="116" height="17" rx="8.5" fill="#0B0D10" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="0.8"/>
+    <text x="230" y="620" text-anchor="middle" fill="#7DD3FC" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9">routes LLM calls</text>
+
+    <line x1="639" y1="636" x2="639" y2="592" stroke="#2DD4BF" stroke-width="1.5" marker-end="url(#arrowTeal)"/>
+    <rect x="569" y="608" width="140" height="17" rx="8.5" fill="#0B0D10" stroke="#2DD4BF" stroke-opacity="0.35" stroke-width="0.8"/>
+    <text x="639" y="620" text-anchor="middle" fill="#5EEAD4" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9">persists pause/resume</text>
+
+    <line x1="1048" y1="636" x2="1048" y2="592" stroke="#F59E0B" stroke-width="1.5" marker-end="url(#arrowAmber)"/>
+    <rect x="975" y="608" width="146" height="17" rx="8.5" fill="#0B0D10" stroke="#F59E0B" stroke-opacity="0.35" stroke-width="0.8"/>
+    <text x="1048" y="620" text-anchor="middle" fill="#FCD34D" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="9">seeds &amp; serves presets</text>
+  </g>
+
+  <!-- ================= BAND 4: SHARED PERSISTENCE, ROUTING & DEMO SAFETY (y = 636..734) ================= -->
+  <g>
+    <!-- Card 1: Model Policy & 4-Provider Failover -->
+    <g filter="url(#cardShadow)">
+      <rect x="36" y="636" width="389" height="98" rx="10" fill="#12161C" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="1"/>
+      <rect x="36" y="648" width="3.5" height="74" rx="1.75" fill="#38BDF8"/>
+    </g>
+    <text x="56" y="664" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="13.5" font-weight="600">Model Policy &amp; 4-Provider Failover</text>
+    <rect x="56" y="675" width="194" height="20" rx="4" fill="#1B212B"/>
+    <text x="63" y="688.5" fill="#7DD3FC" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="10">model_policy.py · providers.py</text>
+    <text x="56" y="716" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="10.8">Google AI Studio · NVIDIA NIM · Groq · OpenRouter :free</text>
+
+    <!-- Card 2: SQLite WAL Persistence -->
+    <g filter="url(#cardShadow)">
+      <rect x="445" y="636" width="389" height="98" rx="10" fill="#12161C" stroke="#2DD4BF" stroke-opacity="0.35" stroke-width="1"/>
+      <rect x="445" y="648" width="3.5" height="74" rx="1.75" fill="#2DD4BF"/>
+    </g>
+    <text x="465" y="664" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="13.5" font-weight="600">SQLite WAL Persistence</text>
+    <rect x="465" y="675" width="104" height="20" rx="4" fill="#1B212B"/>
+    <text x="472" y="688.5" fill="#5EEAD4" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="10">sqlite_store.py</text>
+    <text x="465" y="716" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="10.6">workflow_runs · workflow_nodes · reload recovery · _tx()</text>
+
+    <!-- Card 3: Deterministic Offline Replay Mode -->
+    <g filter="url(#cardShadow)">
+      <rect x="854" y="636" width="390" height="98" rx="10" fill="#12161C" stroke="#F59E0B" stroke-opacity="0.35" stroke-width="1"/>
+      <rect x="854" y="648" width="3.5" height="74" rx="1.75" fill="#F59E0B"/>
+    </g>
+    <text x="874" y="664" fill="#F3F5F8" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="13.5" font-weight="600">Deterministic Offline Replay Mode</text>
+    <rect x="874" y="675" width="68" height="20" rx="4" fill="#1B212B"/>
+    <text x="881" y="688.5" fill="#FCD34D" font-family='"Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, Menlo, monospace' font-size="10">replay.py</text>
+    <text x="874" y="716" fill="#9AA4B2" font-family='"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif' font-size="10.8">served_from_replay=true · 3 golden presets · $0 network</text>
+  </g>
+</svg>

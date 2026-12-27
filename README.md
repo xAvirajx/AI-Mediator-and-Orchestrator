@@ -1,20 +1,27 @@
 <div align="center">
 
-# AI Verification Mediator & On-Demand Orchestrator
-
-**Deterministic verification, cross-family auditing, and honest hybrid DAG orchestration for $0/mo.**
+<p align="center">
+  <img alt="AI Verification Mediator & On-Demand Orchestrator" src="./assets/hero-banner.svg" width="100%" />
+</p>
 
 <p align="center">
   <img alt="Backend: FastAPI + Pydantic AI" src="./assets/badges/backend.svg" />
   <img alt="Sandbox: Pydantic Monty (Rust)" src="./assets/badges/sandbox.svg" />
   <img alt="Frontend: React 19 + Flow v13" src="./assets/badges/frontend.svg" />
   <img alt="Storage: SQLite WAL" src="./assets/badges/storage.svg" />
-  <img alt="Tests: 98 passing" src="./assets/badges/tests.svg" />
-  <img alt="Mode 1 Eval: 100% catch · 0% reg" src="./assets/badges/eval.svg" />
-  <img alt="Infra Spend: $0 / mo" src="./assets/badges/spend.svg" />
+  <img alt="Tests: 98 passed" src="./assets/badges/tests.svg" />
+  <img alt="Eval: 6/6 catch · 0/4 reg" src="./assets/badges/eval.svg" />
+  <img alt="Spend: $0 / mo" src="./assets/badges/spend.svg" />
 </p>
 
-[Architecture](#architecture) · [Two-Mode Design](#two-mode-design) · [60-Second Judge Demo](#60-second-judge-demo) · [Verification Proof](#verification-proof) · [Quickstart](#quickstart) · [Track 2: Irys Benchmark](#track-2-irys-benchmark)
+<p align="center">
+  <a href="#architecture">Architecture</a> ·
+  <a href="#two-mode-design">Two-Mode Design</a> ·
+  <a href="#60-second-judge-demo">60-Second Judge Demo</a> ·
+  <a href="#verification-proof">Verification Proof</a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#track-2-irys-benchmark">Track 2: Irys Benchmark</a>
+</p>
 
 </div>
 
@@ -38,6 +45,24 @@ Shipping AI outputs reliably today forces teams to pay two hidden taxes:
 ---
 
 ## Architecture
+
+<p align="center">
+  <img alt="System Architecture — Mode 1 Verification Mediator and Mode 2 Hybrid DAG Orchestrator" src="./assets/architecture.svg" width="100%" />
+</p>
+
+<details>
+<summary><b>Clickable Module Source Map</b></summary>
+
+- **Clients:** [`App.tsx`](frontend/src/App.tsx) · [`sseClient.ts`](frontend/src/api/sseClient.ts) · [`Mode1Workspace.tsx`](frontend/src/components/Mode1Workspace.tsx) · [`Mode2Workspace.tsx`](frontend/src/components/Mode2Workspace.tsx)
+- **API:** [`main.py`](backend/app/main.py) · [`routes_mode1.py`](backend/app/api/routes_mode1.py) · [`routes_mode2.py`](backend/app/api/routes_mode2.py) · [`routes_meta.py`](backend/app/api/routes_meta.py)
+- **Mode 1:** [`mediator.py`](backend/app/mode1/mediator.py) · [`narrower.py`](backend/app/mode1/narrower.py) · [`deterministic.py`](backend/app/mode1/deterministic.py) · [`verifier.py`](backend/app/mode1/verifier.py)
+- **Mode 2:** [`planner.py`](backend/app/mode2/planner.py) · [`runner.py`](backend/app/mode2/runner.py) · [`tools.py`](backend/app/mode2/tools.py) · [`registry.py`](backend/app/mode2/registry.py) · [`discovery.py`](backend/app/mode2/discovery.py)
+- **Routing & Storage:** [`model_policy.py`](backend/app/router/model_policy.py) · [`providers.py`](backend/app/router/providers.py) · [`sqlite_store.py`](backend/app/storage/sqlite_store.py) · [`replay.py`](backend/app/storage/replay.py)
+
+</details>
+
+<details>
+<summary>Editable Mermaid Source</summary>
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 320, "padding": 14, "nodeSpacing": 28, "rankSpacing": 42}}}%%
@@ -132,15 +157,6 @@ class node_plan,node_run,node_tools,node_reg,node_disc cRose
 class node_pol,node_prov,node_llm cViolet
 class node_db,node_rep cTeal
 ```
-
-<details>
-<summary><b>Clickable Module Source Map</b></summary>
-
-- **Clients:** [`App.tsx`](frontend/src/App.tsx) · [`sseClient.ts`](frontend/src/api/sseClient.ts) · [`Mode1Workspace.tsx`](frontend/src/components/Mode1Workspace.tsx) · [`Mode2Workspace.tsx`](frontend/src/components/Mode2Workspace.tsx)
-- **API:** [`main.py`](backend/app/main.py) · [`routes_mode1.py`](backend/app/api/routes_mode1.py) · [`routes_mode2.py`](backend/app/api/routes_mode2.py) · [`routes_meta.py`](backend/app/api/routes_meta.py)
-- **Mode 1:** [`mediator.py`](backend/app/mode1/mediator.py) · [`narrower.py`](backend/app/mode1/narrower.py) · [`deterministic.py`](backend/app/mode1/deterministic.py) · [`verifier.py`](backend/app/mode1/verifier.py)
-- **Mode 2:** [`planner.py`](backend/app/mode2/planner.py) · [`runner.py`](backend/app/mode2/runner.py) · [`tools.py`](backend/app/mode2/tools.py) · [`registry.py`](backend/app/mode2/registry.py) · [`discovery.py`](backend/app/mode2/discovery.py)
-- **Routing & Storage:** [`model_policy.py`](backend/app/router/model_policy.py) · [`providers.py`](backend/app/router/providers.py) · [`sqlite_store.py`](backend/app/storage/sqlite_store.py) · [`replay.py`](backend/app/storage/replay.py)
 
 </details>
 
