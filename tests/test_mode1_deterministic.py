@@ -201,3 +201,160 @@ async def test_strip_filler_removes_wrapper_chatter() -> None:
     assert "Sure!" not in res.cleaned_text
     assert "I hope this helps" not in res.cleaned_text
     assert "- Use active voice." in res.cleaned_text
+
+
+async def test_strip_filler_preserves_inline_prose_with_colon() -> None:
+    spec = _make_spec(
+        strictness_mode="structured_analytical",
+        output_format="markdown",
+        deterministic_checks=["strip_filler"],
+    )
+    raw = "Here's the catch: never run this in prod."
+    res = await run_deterministic_checks(raw, spec)
+    assert res.cleaned_text == raw
+
+
+async def test_monty_skipped_external_deps_reports_na_not_pass() -> None:
+    spec = _make_spec()
+    draft = "```python\nimport pandas as pd\ndf = pd.DataFrame({'a': [1, 2]})\n```"
+    res = await run_deterministic_checks(draft, spec)
+    assert res.monty_sandbox_status == "skipped_external_deps"
+    assert res.constraint_results["python_monty"] == "NA"
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        "```python3\nx: int = 1 // 0\n```",
+        "~~~python\nx: int = 1 // 0\n~~~",
+        "~~~py3\nx: int = 1 // 0\n~~~",
+        "```python\nx: int = 1 // 0\n",
+    ],
+)
+async def test_broadened_python_fence_regex_checks_variants(draft: str) -> None:
+    spec = _make_spec()
+    res = await run_deterministic_checks(draft, spec)
+    assert res.passed is False
+    assert res.monty_sandbox_status == "failed"
+
+
+async def test_monty_silences_sandbox_stdout(capsys: pytest.CaptureFixture[str]) -> None:
+    import pydantic_monty as pm
+
+    from backend.app.mode1.deterministic import _execute_in_pool
+
+    captured_kwargs: dict[str, object] = {}
+
+    class _SpySession:
+        async def feed_run(self, code: str, **kwargs: object) -> None:
+            captured_kwargs.update(kwargs)
+
+    class _SpyCheckout:
+        async def __aenter__(self) -> _SpySession:
+            return _SpySession()
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+    class _SpyPool:
+        def checkout(self, **kwargs: object) -> _SpyCheckout:
+            return _SpyCheckout()
+
+    limits = pm.ResourceLimits(
+        max_feed_duration_secs=0.5,
+        max_memory=10_000_000,
+        max_recursion_depth=50,
+    )
+    status, _diag, _issue = await _execute_in_pool(
+        _SpyPool(), 'print("FORGED_SERVER_LOG_LINE")\n', limits=limits  # type: ignore[arg-type]
+    )
+    assert status == "passed"
+    cb = captured_kwargs.get("print_callback")
+    assert callable(cb)
+    cb("FORGED_SERVER_LOG_LINE")
+    assert "FORGED_SERVER_LOG_LINE" not in capsys.readouterr().out
+
+
+async def test_monty_caps_asyncio_sleep_duration() -> None:
+    spec = _make_spec()
+    draft = (
+        "```python\n"
+        "import asyncio\n"
+        "async def run() -> None:\n"
+        "    await asyncio.sleep(5)\n"
+        "asyncio.run(run())\n"
+        "```"
+    )
+    res = await run_deterministic_checks(draft, spec, max_feed_duration_secs=0.2)
+    assert res.passed is False
+    assert res.monty_sandbox_status == "failed"
+    assert res.monty_diagnostics is not None
+    assert "sleep" in res.monty_diagnostics.lower() or "timeout" in res.monty_diagnostics.lower()
+
+
+async def test_monty_infra_errors_propagate_instead_of_blaming_code() -> None:
+    import pydantic_monty as pm
+
+    from backend.app.mode1.deterministic import _execute_in_pool
+
+    class _BrokenSession:
+        async def feed_run(self, *args: object, **kwargs: object) -> None:
+            async with pm.AsyncMonty(min_processes=5, max_processes=1):
+                pass
+
+    class _BrokenCheckout:
+        async def __aenter__(self) -> _BrokenSession:
+            return _BrokenSession()
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+    class _BrokenPool:
+        def checkout(self, **kwargs: object) -> _BrokenCheckout:
+            return _BrokenCheckout()
+
+    limits = pm.ResourceLimits(
+        max_feed_duration_secs=0.5,
+        max_total_sleep_secs=0.5,
+        max_memory=10_000_000,
+        max_recursion_depth=50,
+    )
+    with pytest.raises(pm.MontyConfigurationError, match="invalid pool size"):
+        await _execute_in_pool(_BrokenPool(), "x = 1\n", limits=limits)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        '```python\nf = open("nope.txt")\n```',
+        "```python\ndef gen():\n    yield 1\nlist(gen())\n```",
+    ],
+)
+async def test_monty_sandbox_unsupported_valid_python_is_skipped(draft: str) -> None:
+    spec = _make_spec()
+    res = await run_deterministic_checks(draft, spec)
+    assert res.passed is True
+    assert res.monty_sandbox_status == "skipped_external_deps"
+    assert res.constraint_results["python_monty"] == "NA"
+    assert res.monty_diagnostics is not None
+    assert "<sandbox-unsupported>" in res.monty_diagnostics
+
+
+async def test_malformed_url_and_deep_json_do_not_crash() -> None:
+    url_spec = _make_spec(
+        output_format="markdown",
+        deterministic_checks=["url_syntax"],
+    )
+    url_res = await run_deterministic_checks("Check http://[invalid-ipv6/path", url_spec)
+    assert url_res.passed is False
+    assert url_res.constraint_results["url_syntax"] == "FAIL"
+
+    json_spec = _make_spec(
+        output_format="json",
+        deterministic_checks=["json_parse"],
+    )
+    deep_json = ("[" * 10000) + "1" + ("]" * 10000)
+    json_res = await run_deterministic_checks(deep_json, json_spec)
+    assert json_res.passed is False
+    assert json_res.constraint_results["json_parse"] == "FAIL"
+    assert any(len(i.explanation) <= 500 for i in json_res.issues)

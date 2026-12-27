@@ -44,7 +44,18 @@ PLACEHOLDER_HOSTS: frozenset[str] = frozenset(
     }
 )
 
-_PYTHON_BLOCK_RE = re.compile(r"```(?:python|py)\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
+MONTY_INFRA_ERRORS: tuple[type[Exception], ...] = (
+    pm.MontyConnectError,
+    pm.MontyDisconnectError,
+    pm.MontyShutdown,
+    pm.MontyConfigurationError,
+    pm.MontyRefusedError,
+)
+
+_PYTHON_BLOCK_RE = re.compile(
+    r"(?:```|~~~)[ \t]*(?:python3?|py3?)\b[^\n]*\n(.*?)(?:```|~~~|\Z)",
+    re.DOTALL | re.IGNORECASE,
+)
 _JSON_BLOCK_RE = re.compile(r"```json\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 _URL_RE = re.compile(r"https?://[^\s<>)\"']+")
 _PLACEHOLDER_TOKEN_RE = re.compile(
@@ -53,7 +64,7 @@ _PLACEHOLDER_TOKEN_RE = re.compile(
 )
 _LEADING_FILLER_RE = re.compile(
     r"^\s*(?:(?:sure|certainly|absolutely|of course)[!.,]?\s*)?"
-    r"(?:here(?:'s| is| are)[^:\n]{0,80}:\s*|below is[^:\n]{0,80}:\s*)\n*",
+    r"(?:here(?:'s| is| are)[^:\n]{0,80}:|below is[^:\n]{0,80}:)[ \t]*\n+",
     re.IGNORECASE,
 )
 _TRAILING_FILLER_RE = re.compile(
@@ -202,7 +213,7 @@ async def _execute_in_pool(
             type_check=True,
             type_check_format="concise",
         ) as session:
-            await session.feed_run(code, external_lookup={})
+            await session.feed_run(code, external_lookup={}, print_callback=lambda *_: None)
         return "passed", None, None
     except pm.MontySyntaxError as exc:
         diag = _format_monty_error(exc)
@@ -265,6 +276,8 @@ async def _execute_in_pool(
                 fix_instruction="Reduce runtime cost, recursion, or memory usage.",
             ),
         )
+    except MONTY_INFRA_ERRORS:
+        raise
     except pm.MontyError as exc:
         diag = _format_monty_error(exc)
         return (
@@ -291,6 +304,7 @@ async def _run_monty_snippet(
 ) -> tuple[Literal["passed", "failed"], str | None, VerificationIssue | None]:
     limits = pm.ResourceLimits(
         max_feed_duration_secs=max_feed_duration_secs,
+        max_total_sleep_secs=max_feed_duration_secs,
         max_memory=max_memory,
         max_recursion_depth=max_recursion_depth,
     )
@@ -347,8 +361,12 @@ async def run_deterministic_checks(
                     constraint_results["json_parse"] = "PASS"
             else:
                 constraint_results["json_parse"] = "PASS"
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, RecursionError) as exc:
             constraint_results["json_parse"] = "FAIL"
+            if isinstance(exc, json.JSONDecodeError):
+                explanation = _trunc(f"Invalid JSON: {exc.msg} at line {exc.lineno}.", 500)
+            else:
+                explanation = _trunc(f"Invalid JSON (nesting too deep): {exc}.", 500)
             issues.append(
                 VerificationIssue(
                     issue_id="DET-JSON-1",
@@ -356,7 +374,7 @@ async def run_deterministic_checks(
                     severity="blocking",
                     source="deterministic_python",
                     quote_span=_trunc(raw_json, 400),
-                    explanation=_trunc(f"Invalid JSON: {exc.msg} at line {exc.lineno}.", 500),
+                    explanation=explanation,
                     fix_instruction="Emit valid JSON with no trailing commas or extra prose.",
                 )
             )
@@ -415,8 +433,10 @@ async def run_deterministic_checks(
         urls = [u.rstrip(".,;:") for u in _URL_RE.findall(cleaned)]
         bad_url_issue: VerificationIssue | None = None
         for url in urls:
-            parsed_url = urlparse(url)
-            host = (parsed_url.hostname or "").lower()
+            try:
+                host = (urlparse(url).hostname or "").lower()
+            except ValueError:
+                host = ""
             if not host or "." not in host:
                 bad_url_issue = VerificationIssue(
                     issue_id="DET-URL-1",
@@ -511,6 +531,11 @@ async def run_deterministic_checks(
             if diag:
                 diag_parts.append(diag)
             if status == "failed":
+                last_line = diag.strip().splitlines()[-1].strip() if diag and diag.strip() else ""
+                if last_line.startswith(("PermissionError:", "NotImplementedError: The monty")):
+                    if "<sandbox-unsupported>" not in skipped_mods:
+                        skipped_mods.append("<sandbox-unsupported>")
+                    continue
                 monty_status = "failed"
                 if issue is not None:
                     issues.append(issue)
@@ -522,7 +547,11 @@ async def run_deterministic_checks(
                 f"Skipped Monty execution for unsupported external imports: {skipped_str}."
             )
         monty_diagnostics = "\n".join(diag_parts) if diag_parts else None
-        constraint_results["python_monty"] = "FAIL" if monty_status == "failed" else "PASS"
+        monty_grade_map: dict[str, Literal["PASS", "FAIL", "NA"]] = {
+            "failed": "FAIL",
+            "passed": "PASS",
+        }
+        constraint_results["python_monty"] = monty_grade_map.get(monty_status, "NA")
 
     passed = not any(i.severity == "blocking" for i in issues)
     return DeterministicCheckResult(

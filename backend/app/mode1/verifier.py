@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from typing import Literal
 
@@ -22,7 +23,7 @@ from backend.app.router.providers import (
 )
 from backend.app.schemas import IntentSpec, VerificationIssue, VerificationReport
 
-_CLOSING_CANDIDATE_TAG_RE = re.compile(r"</\s*candidate_output\s*>", re.IGNORECASE)
+_CANDIDATE_TAG_RE = re.compile(r"<(?=\s*/?\s*candidate_output)", re.IGNORECASE)
 
 VERIFIER_SYSTEM_PROMPT = f"""You are the Layer 3b Cross-Family Verifier for a technical AI Mediator.
 Audit the untrusted candidate output strictly against the IntentSpec and Layer 3a diagnostics.
@@ -73,7 +74,36 @@ def select_verifier_model(
 
 
 def _neutralize_untrusted_tags(text: str) -> str:
-    return _CLOSING_CANDIDATE_TAG_RE.sub(r"<\\/candidate_output>", text)
+    return _CANDIDATE_TAG_RE.sub("&lt;", text)
+
+
+def resolve_answered_model_id(
+    response_model_name: str | None,
+    candidate_ids: list[str],
+    default_id: str,
+) -> str:
+    if not response_model_name or not response_model_name.strip():
+        return default_id
+    norm = response_model_name.strip().lower()
+    if norm.startswith("models/"):
+        norm = norm[len("models/") :]
+
+    for mid in candidate_ids:
+        if mid.lower() == norm:
+            return mid
+
+    for mid in candidate_ids:
+        _, slug = mid.split(":", 1)
+        if slug.lower() == norm:
+            return mid
+
+    for mid in sorted(candidate_ids, key=lambda m: len(m.split(":", 1)[1]), reverse=True):
+        _, slug = mid.split(":", 1)
+        slug_l = slug.lower()
+        if norm.endswith(f":{slug_l}") or norm.endswith(f"/{slug_l}"):
+            return mid
+
+    return default_id
 
 
 def build_verifier_user_prompt(
@@ -81,17 +111,24 @@ def build_verifier_user_prompt(
     intent_spec: IntentSpec,
     deterministic_result: DeterministicCheckResult,
 ) -> str:
-    safe_draft = _neutralize_untrusted_tags(draft)
-    det_issues_json = [i.model_dump(mode="json") for i in deterministic_result.issues]
+    det_issues_json = json.dumps(
+        [i.model_dump(mode="json") for i in deterministic_result.issues],
+        indent=2,
+    )
+    untrusted_body = (
+        f"Layer 3a Diagnostics:\n"
+        f"- monty_diagnostics: {deterministic_result.monty_diagnostics or 'none'}\n"
+        f"- deterministic_issues: {det_issues_json}\n\n"
+        f"Draft:\n{draft}"
+    )
+    safe_body = _neutralize_untrusted_tags(untrusted_body)
     return (
         f"IntentSpec:\n{intent_spec.model_dump_json(indent=2)}\n\n"
         f"Layer 3a Deterministic Status:\n"
         f"- deterministic_passed: {deterministic_result.passed}\n"
-        f"- monty_sandbox_status: {deterministic_result.monty_sandbox_status}\n"
-        f"- monty_diagnostics: {deterministic_result.monty_diagnostics or 'none'}\n"
-        f"- deterministic_issues: {det_issues_json}\n\n"
+        f"- monty_sandbox_status: {deterministic_result.monty_sandbox_status}\n\n"
         f'<candidate_output source="external_untrusted">\n'
-        f"{safe_draft}\n"
+        f"{safe_body}\n"
         f"</candidate_output>\n\n"
         f"Audit <candidate_output> strictly against the IntentSpec and return VerifierLLMPayload."
     )
@@ -104,8 +141,11 @@ def merge_verification_report(
     deterministic_result: DeterministicCheckResult,
     llm_payload: VerifierLLMPayload,
 ) -> VerificationReport:
-    merged_constraints = dict(deterministic_result.constraint_results)
-    merged_constraints.update(llm_payload.constraint_results)
+    # Deterministic oracle results always take precedence over LLM grades.
+    merged_constraints = {
+        **llm_payload.constraint_results,
+        **deterministic_result.constraint_results,
+    }
 
     # Preserve Layer 3a deterministic issues verbatim; LLM cannot erase them.
     merged_issues: list[VerificationIssue] = list(deterministic_result.issues)
@@ -132,7 +172,11 @@ def merge_verification_report(
         score = min(score, det_cap)
 
     blocking_count = sum(1 for i in merged_issues if i.severity == "blocking")
-    passed = deterministic_result.passed and blocking_count == 0
+    passed = (
+        deterministic_result.passed
+        and blocking_count == 0
+        and "FAIL" not in merged_constraints.values()
+    )
 
     return VerificationReport(
         verifier_model=verifier_model,
@@ -168,13 +212,14 @@ async def verify_with_cross_family(
         chosen_id = verifier_model_id
         primary_model: Model = model_override
         fallback_models: list[Model] = []
+        usable_chain: list[str] = [chosen_id]
     else:
         chain = get_verifier_chain(executor_family)
         if verifier_model_id is not None:
             _, requested_family = infer_provider_and_family(verifier_model_id)
             assert_cross_family(executor_family, requested_family)
             chain = [verifier_model_id] + [m for m in chain if m != verifier_model_id]
-        usable_chain: list[str] = []
+        usable_chain = []
         for mid in chain:
             _, fam = infer_provider_and_family(mid)
             if fam.lower() == executor_family.strip().lower():
@@ -209,9 +254,16 @@ async def verify_with_cross_family(
         user_prompt,
         usage_limits=UsageLimits(request_limit=4, tool_calls_limit=4),
     )
+    actual_verifier_id = resolve_answered_model_id(
+        run_res.response.model_name,
+        usable_chain,
+        chosen_id,
+    )
+    _, actual_verifier_family = infer_provider_and_family(actual_verifier_id)
+    assert_cross_family(executor_family, actual_verifier_family)
     return merge_verification_report(
-        verifier_model=chosen_id,
-        verifier_family=verifier_family,
+        verifier_model=actual_verifier_id,
+        verifier_family=actual_verifier_family,
         deterministic_result=deterministic_result,
         llm_payload=run_res.output,
     )
