@@ -396,8 +396,8 @@ async def run_deterministic_checks(
     if "strip_filler" in checks and intent_spec.strictness_mode != "creative_open":
         cleaned = _strip_conversational_filler(cleaned)
 
-    # JSON parse & basic schema validation
-    if "json_parse" in checks or intent_spec.output_format == "json":
+    # JSON parse & basic schema validation (only when output_format is explicitly json)
+    if intent_spec.output_format == "json":
         match = _JSON_BLOCK_RE.search(cleaned)
         raw_json = match.group(1).strip() if match else cleaned.strip()
         try:

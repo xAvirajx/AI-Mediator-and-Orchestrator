@@ -19,8 +19,25 @@ import type {
 async function extractErrorDetail(res: Response): Promise<string> {
   let detail = `HTTP ${res.status}`
   try {
-    const errBody = (await res.json()) as { detail?: string }
-    if (errBody.detail) detail = errBody.detail
+    const rawText = await res.text()
+    if (!rawText.trim()) return detail
+    try {
+      const errBody = JSON.parse(rawText) as { detail?: unknown }
+      if (typeof errBody.detail === 'string' && errBody.detail.trim()) {
+        return errBody.detail
+      }
+      if (Array.isArray(errBody.detail) && errBody.detail.length > 0) {
+        return errBody.detail
+          .map((item) =>
+            typeof item === 'object' && item !== null && 'msg' in item
+              ? String((item as { msg: unknown }).msg)
+              : String(item),
+          )
+          .join('; ')
+      }
+    } catch {
+      return `HTTP ${res.status}: ${rawText.trim().slice(0, 240)}`
+    }
   } catch {
     // Keep HTTP status fallback.
   }

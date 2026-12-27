@@ -1,21 +1,30 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { fetchHealth, fetchModels } from './api/sseClient'
 import { Mode1Workspace } from './components/Mode1Workspace'
 import { Mode2Workspace } from './components/Mode2Workspace'
 import { TopBar, type ActiveMode } from './components/TopBar'
-import type { ModelInfo } from './types/contracts'
+import type { ModelInfo, WorkflowRunState } from './types/contracts'
 
-const DEFAULT_MODEL = 'nim:qwen/qwen4-35b-a3b'
+const DEFAULT_MODEL = 'google:gemini-3.5-flash-lite'
 const ACTIVE_RUN_STORAGE_KEY = 'mediator_active_mode2_run_id'
 
 function getInitialRunId(): string | null {
   try {
     const params = new URLSearchParams(window.location.search)
-    const fromUrl = params.get('run_id')
-    if (fromUrl) return fromUrl
-    return window.localStorage.getItem(ACTIVE_RUN_STORAGE_KEY)
+    return params.get('run_id')
   } catch {
     return null
+  }
+}
+
+function clearRunIdFromUrl(): void {
+  try {
+    window.localStorage.removeItem(ACTIVE_RUN_STORAGE_KEY)
+    const url = new URL(window.location.href)
+    url.searchParams.delete('run_id')
+    window.history.replaceState({}, '', url.toString())
+  } catch {
+    // Ignore storage/history restrictions.
   }
 }
 
@@ -37,6 +46,8 @@ export function App() {
     goal: string
     nonce: number
   } | null>(null)
+  const hydratedReplayRef = useRef<boolean>(false)
+  const hadInitialUrlRunRef = useRef<boolean>(Boolean(getInitialRunId()))
 
   useEffect(() => {
     let active = true
@@ -49,7 +60,11 @@ export function App() {
         if (!active) return
         setProvidersConfigured(health.providers_configured)
         setModels(modelList)
-        if (health.providers_configured.length > 0) {
+        if (
+          health.providers_configured.length > 0 &&
+          !hydratedReplayRef.current &&
+          !hadInitialUrlRunRef.current
+        ) {
           setReplayMode(false)
         }
         if (modelList.length > 0 && !modelList.some((m) => m.id === DEFAULT_MODEL)) {
@@ -64,16 +79,24 @@ export function App() {
     }
   }, [])
 
+  const handleSelectMode = (mode: ActiveMode) => {
+    if (mode === 'mode1') {
+      setInitialRunId(null)
+      hadInitialUrlRunRef.current = false
+      clearRunIdFromUrl()
+    }
+    setActiveMode(mode)
+  }
+
+  const handleHydratedRun = (state: WorkflowRunState) => {
+    hydratedReplayRef.current = state.served_from_replay
+    setReplayMode(state.served_from_replay)
+  }
+
   const handleEscalateToMode2 = (promptText: string) => {
     setInitialRunId(null)
-    try {
-      window.localStorage.removeItem(ACTIVE_RUN_STORAGE_KEY)
-      const url = new URL(window.location.href)
-      url.searchParams.delete('run_id')
-      window.history.replaceState({}, '', url.toString())
-    } catch {
-      // Ignore storage/history restrictions.
-    }
+    hadInitialUrlRunRef.current = false
+    clearRunIdFromUrl()
     setEscalatedGoal((prev) => ({
       text: promptText,
       nonce: (prev?.nonce ?? 0) + 1,
@@ -83,15 +106,10 @@ export function App() {
 
   const handleLaunchMode2Preset = (fixtureId: string, goalText: string) => {
     setReplayMode(true)
+    hydratedReplayRef.current = true
     setInitialRunId(null)
-    try {
-      window.localStorage.removeItem(ACTIVE_RUN_STORAGE_KEY)
-      const url = new URL(window.location.href)
-      url.searchParams.delete('run_id')
-      window.history.replaceState({}, '', url.toString())
-    } catch {
-      // Ignore storage/history restrictions.
-    }
+    hadInitialUrlRunRef.current = false
+    clearRunIdFromUrl()
     setPresetMode2Trigger((prev) => ({
       fixtureId,
       goal: goalText,
@@ -104,7 +122,7 @@ export function App() {
     <div className="flex min-h-screen flex-col bg-[#0B0D10] text-[#F3F5F8]">
       <TopBar
         activeMode={activeMode}
-        onSelectMode={setActiveMode}
+        onSelectMode={handleSelectMode}
         models={models}
         selectedModel={selectedModel}
         onSelectModel={setSelectedModel}
@@ -129,6 +147,7 @@ export function App() {
           presetTrigger={presetMode2Trigger}
           onPresetConsumed={() => setPresetMode2Trigger(null)}
           onRunIdChange={setInitialRunId}
+          onHydratedRun={handleHydratedRun}
         />
       )}
     </div>

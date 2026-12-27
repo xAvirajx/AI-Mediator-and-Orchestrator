@@ -1,13 +1,20 @@
 from __future__ import annotations
 
+import logging
 from collections import deque
 from uuid import uuid4
 
 from pydantic_ai import Agent, ModelRetry, ToolOutput, UsageLimits
+from pydantic_ai.exceptions import (
+    FallbackExceptionGroup,
+    UnexpectedModelBehavior,
+    UsageLimitExceeded,
+)
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
 from backend.app.config import Settings, get_settings
+from backend.app.mode1.verifier import resolve_answered_model_id
 from backend.app.mode2.discovery import (
     discover_external_tools,
     estimate_local_coverage_confidence,
@@ -17,13 +24,16 @@ from backend.app.mode2.registry import (
     format_registry_index,
     load_tools_registry,
 )
-from backend.app.router.model_policy import (
-    build_configured_chain_models,
-    build_fallback_capability,
-    get_planner_chain,
+from backend.app.router.model_policy import DEFAULT_FALLBACK_ON, get_planner_chain
+from backend.app.router.providers import (
+    build_model_settings,
+    create_model,
+    is_provider_configured,
+    validate_groq_budget,
 )
-from backend.app.router.providers import build_model_settings, validate_groq_budget
 from backend.app.schemas import DAGPlan, DiscoveredToolSource, ToolRegistryEntry
+
+logger = logging.getLogger(__name__)
 
 MIN_DAG_NODES = 2
 MAX_DAG_NODES = 6
@@ -159,7 +169,6 @@ async def plan_dag(
     executor_model: str | None = None,
     model_override: Model | None = None,
 ) -> DAGPlan:
-    del executor_model  # Planner uses dedicated role chain per architecture spec.
     cfg = settings or get_settings()
     entries = registry_entries or load_tools_registry(cfg.tools_registry_path)
     registry_map = {entry.id: entry for entry in entries}
@@ -192,60 +201,92 @@ async def plan_dag(
         nim_ultra_id: {"extra_body": {"reasoning_effort": "medium"}},
     }
 
+    system_prompt = (
+        f"{PLANNER_SYSTEM_PROMPT}\n\n"
+        f"## Tool Registry\n{registry_text}\n\n"
+        f"## Verified Discovered Sources (HTTP 200)\n{discovered_text}\n"
+    )
+    user_prompt = f"User goal:\n{goal}\n\nReturn a valid 2-6 node DAGPlan."
+
+    candidates: list[tuple[str, Model]] = []
+    usable_chain: list[str] = []
     if model_override is not None:
-        primary_id = get_planner_chain()[0]
-        primary_model: Model = model_override
-        fallback_models: list[Model] = []
+        chosen = executor_model or get_planner_chain()[0]
+        candidates.append((chosen, model_override))
+        usable_chain.append(chosen)
     else:
-        chain = get_planner_chain()
-        usable_chain: list[str] = []
+        chain = get_planner_chain(executor_model)
         for mid in chain:
+            if not is_provider_configured(mid.split(":", 1)[0], cfg):
+                continue
             if mid.startswith("groq:"):
                 try:
-                    validate_groq_budget(mid, goal + registry_text)
+                    validate_groq_budget(mid, user_prompt + system_prompt)
                 except ValueError:
                     continue
             usable_chain.append(mid)
-        primary_id, primary_model, fallback_models = build_configured_chain_models(
-            usable_chain,
-            cfg,
-            per_model_settings=per_model_settings,
+            candidates.append(
+                (mid, create_model(mid, cfg, model_settings=per_model_settings.get(mid)))
+            )
+        if not candidates:
+            raise RuntimeError(
+                "No live LLM providers configured for Mode 2 DAG planning. "
+                "Configure an API key in .env or enable Replay Mode."
+            )
+
+    retryable_planner_errors = (
+        *DEFAULT_FALLBACK_ON,
+        UnexpectedModelBehavior,
+        UsageLimitExceeded,
+        FallbackExceptionGroup,
+    )
+    errors: list[str] = []
+    result = None
+    winning_model_id = candidates[0][0]
+
+    for cand_id, cand_model in candidates:
+        agent: Agent[None, DAGPlan] = Agent(
+            cand_model,
+            output_type=ToolOutput(DAGPlan, max_retries=2),
+            system_prompt=system_prompt,
+            model_settings=build_model_settings(
+                cand_id,
+                base_settings=dict(per_model_settings.get(cand_id) or {}),
+                first_event_timeout=10.0,
+                request_timeout=25.0,
+            ),
         )
 
-    capabilities = [build_fallback_capability(*fallback_models)] if fallback_models else []
+        @agent.output_validator
+        def _check_plan(output: DAGPlan) -> DAGPlan:
+            try:
+                validate_dag_plan(
+                    output,
+                    registry_map,
+                    allowed_discovered_urls=allowed_discovered_urls,
+                )
+            except ValueError as exc:
+                raise ModelRetry(str(exc)) from exc
+            return output
 
-    agent: Agent[None, DAGPlan] = Agent(
-        primary_model,
-        output_type=ToolOutput(DAGPlan, max_retries=3),
-        system_prompt=(
-            f"{PLANNER_SYSTEM_PROMPT}\n\n"
-            f"## Tool Registry\n{registry_text}\n\n"
-            f"## Verified Discovered Sources (HTTP 200)\n{discovered_text}\n"
-        ),
-        model_settings=build_model_settings(
-            primary_id,
-            first_event_timeout=15.0,
-            request_timeout=60.0,
-        ),
-        capabilities=capabilities,
-    )
-
-    @agent.output_validator
-    def _check_plan(output: DAGPlan) -> DAGPlan:
         try:
-            validate_dag_plan(
-                output,
-                registry_map,
-                allowed_discovered_urls=allowed_discovered_urls,
+            result = await agent.run(
+                user_prompt,
+                usage_limits=UsageLimits(request_limit=4, tool_calls_limit=4),
             )
-        except ValueError as exc:
-            raise ModelRetry(str(exc)) from exc
-        return output
+            winning_model_id = resolve_answered_model_id(
+                result.response.model_name,
+                usable_chain,
+                cand_id,
+            )
+            break
+        except retryable_planner_errors as exc:
+            logger.warning("Mode 2 planner model '%s' failed: %s", cand_id, exc)
+            errors.append(f"{cand_id}: {type(exc).__name__} ({str(exc)[:140]})")
 
-    result = await agent.run(
-        f"User goal:\n{goal}\n\nReturn a valid 2-6 node DAGPlan.",
-        usage_limits=UsageLimits(request_limit=4, tool_calls_limit=4),
-    )
+    if result is None:
+        summary = "; ".join(errors[-4:]) if errors else "no models available"
+        raise RuntimeError(f"All Mode 2 planner models failed: {summary}")
 
     plan = result.output.model_copy(
         update={
@@ -253,7 +294,7 @@ async def plan_dag(
             "user_goal": goal,
             "discovered_tools": discovered,
             "served_from_replay": False,
-            "planner_model": primary_id,
+            "planner_model": winning_model_id,
         }
     )
     validate_dag_plan(plan, registry_map, allowed_discovered_urls=allowed_discovered_urls)

@@ -601,9 +601,12 @@ async def test_slice3_gaps_discovery_registry_and_planner_contracts(
 
     # Planner chain contract
     assert get_planner_chain() == [
-        "nim:nvidia/nemotron-3-ultra-550b-a55b",
-        "google:gemini-4-hydrogen",
+        "google:gemini-3.5-flash-lite",
+        "groq:openai/gpt-oss-120b",
+        "nim:nvidia/nemotron-3.5-lightning-30b-a3b",
+        "google:gemma-4-31b-it",
         "openrouter:z-ai/glm-5.3:free",
+        "openrouter:openrouter/free",
         "ollama:gemma4:12b",
     ]
 

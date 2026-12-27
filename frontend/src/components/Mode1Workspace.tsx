@@ -121,6 +121,9 @@ export function Mode1Workspace({
             ) {
               setStage(data.stage)
             }
+            if (/failing over/i.test(data.message)) {
+              setOutput('')
+            }
             setStageMessage(data.message)
           },
           onIntentSpec: (spec) => {
@@ -137,6 +140,7 @@ export function Mode1Workspace({
           },
           onRunError: (err) => {
             setErrorMsg(`${err.error_type}: ${err.message}`)
+            setStageMessage('')
             setStage('error')
           },
         },
@@ -145,6 +149,7 @@ export function Mode1Workspace({
     } catch (err) {
       if ((err as { name?: string }).name === 'AbortError') return
       setErrorMsg(err instanceof Error ? err.message : String(err))
+      setStageMessage('')
       setStage('error')
     }
   }

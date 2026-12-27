@@ -28,7 +28,7 @@ DEFAULT_FALLBACK_ON: tuple[type[Exception], ...] = (
     OutputTokenLimitExceeded,
 )
 
-DEFAULT_EXECUTOR_MODEL = "nim:qwen/qwen4-35b-a3b"
+DEFAULT_EXECUTOR_MODEL = "google:gemini-3.5-flash-lite"
 
 
 def get_narrower_chain() -> list[str]:
@@ -43,6 +43,10 @@ def get_narrower_chain() -> list[str]:
 def get_executor_chain(preferred_model: str | None = None) -> list[str]:
     primary = validate_model_id(preferred_model) if preferred_model else DEFAULT_EXECUTOR_MODEL
     fallbacks = [
+        "google:gemini-3.5-flash-lite",
+        "groq:openai/gpt-oss-120b",
+        "nim:qwen/qwen4-35b-a3b",
+        "nim:nvidia/nemotron-3.5-lightning-30b-a3b",
         "google:gemma-4-31b-it",
         "openrouter:z-ai/glm-5.3:free",
         OPENROUTER_TERMINAL_FALLBACK,
@@ -74,13 +78,24 @@ def get_fixer_chain(preferred_model: str | None = None) -> list[str]:
     return get_executor_chain(preferred_model)
 
 
-def get_planner_chain() -> list[str]:
-    return [
-        "nim:nvidia/nemotron-3-ultra-550b-a55b",
-        "google:gemini-4-hydrogen",
+def get_planner_chain(preferred_model: str | None = None) -> list[str]:
+    fallbacks = [
+        "google:gemini-3.5-flash-lite",
+        "groq:openai/gpt-oss-120b",
+        "nim:nvidia/nemotron-3.5-lightning-30b-a3b",
+        "google:gemma-4-31b-it",
         "openrouter:z-ai/glm-5.3:free",
+        OPENROUTER_TERMINAL_FALLBACK,
         "ollama:gemma4:12b",
     ]
+    if preferred_model:
+        primary = validate_model_id(preferred_model)
+        chain = [primary]
+        for model_id in fallbacks:
+            if model_id not in chain:
+                chain.append(model_id)
+        return chain
+    return fallbacks
 
 
 def build_fallback_capability(*fallback_models: Model | str) -> ModelFallback:

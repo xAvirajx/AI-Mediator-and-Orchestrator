@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from pydantic_ai import Agent, UsageLimits
+from pydantic_ai.exceptions import FallbackExceptionGroup
 from pydantic_ai.models import Model
 from pydantic_ai_harness import DetectLoops
 
@@ -18,6 +19,7 @@ from backend.app.mode1.narrower import narrow_intent
 from backend.app.mode1.verifier import resolve_answered_model_id, verify_with_cross_family
 from backend.app.router.model_policy import (
     DEFAULT_EXECUTOR_MODEL,
+    DEFAULT_FALLBACK_ON,
     build_configured_chain_models,
     build_fallback_capability,
     get_executor_chain,
@@ -26,6 +28,7 @@ from backend.app.router.model_policy import (
 from backend.app.router.providers import (
     build_model_settings,
     infer_provider_and_family,
+    is_provider_configured,
     validate_groq_budget,
 )
 from backend.app.schemas import IntentSpec, MediatorResult, VerificationIssue, VerificationReport
@@ -243,14 +246,12 @@ async def run_mode1_stream(
     stage_latencies["narrowing"] = int((time.perf_counter() - t_narrow) * 1000)
     yield ("intent_spec", intent_spec.model_dump(mode="json"))
 
-    # Stage 2: Primary Executor (streaming + DetectLoops)
+    # Stage 2: Primary Executor (streaming + DetectLoops + per-model failover deadlines)
     yield ("stage_update", {"stage": "executing", "message": "Streaming primary executor..."})
     t_exec = time.perf_counter()
     if executor_model_override is not None:
-        primary_id = requested_executor
-        primary_model: Model = executor_model_override
-        fallback_models: list[Model] = []
-        usable_exec_chain: list[str] = [primary_id]
+        attempt_entries: list[tuple[str, Model]] = [(requested_executor, executor_model_override)]
+        usable_exec_chain: list[str] = [requested_executor]
     else:
         exec_chain = get_executor_chain(requested_executor)
         usable_exec_chain = []
@@ -264,22 +265,14 @@ async def run_mode1_stream(
         primary_id, primary_model, fallback_models = build_configured_chain_models(
             usable_exec_chain, cfg
         )
-    _, executor_family = infer_provider_and_family(primary_id)
-
-    capabilities: list[Any] = [DetectLoops(action="error")]
-    if fallback_models:
-        capabilities.append(build_fallback_capability(*fallback_models))
-
-    exec_agent = Agent(
-        primary_model,
-        system_prompt=EXECUTOR_SYSTEM_PROMPT,
-        model_settings=build_model_settings(
-            primary_id,
-            first_event_timeout=12.0,
-            request_timeout=60.0,
-        ),
-        capabilities=capabilities,
-    )
+        configured_ids = [
+            mid for mid in usable_exec_chain if is_provider_configured(mid.split(":", 1)[0], cfg)
+        ]
+        fallback_ids = [mid for mid in configured_ids if mid != primary_id]
+        attempt_entries = [(primary_id, primary_model)]
+        for idx, fb_model in enumerate(fallback_models):
+            fb_id = fallback_ids[idx] if idx < len(fallback_ids) else primary_id
+            attempt_entries.append((fb_id, fb_model))
 
     spec_context = (
         f"IntentSpec:\n{intent_spec.model_dump_json(indent=2)}\n\n"
@@ -289,17 +282,56 @@ async def run_mode1_stream(
     chunks: list[str] = []
     tokens_in = 0
     tokens_out = 0
-    async with exec_agent.run_stream(
-        spec_context,
-        usage_limits=UsageLimits(request_limit=4, tool_calls_limit=6),
-    ) as stream_result:
-        async for delta in stream_result.stream_text(delta=True):
-            chunks.append(delta)
-            yield ("token_delta", {"delta": delta})
-        usage = stream_result.usage
-        tokens_in += int(usage.input_tokens or 0)
-        tokens_out += int(usage.output_tokens or 0)
-        answered_model_name = stream_result.response.model_name
+    answered_model_name: str | None = None
+    primary_id = attempt_entries[0][0]
+    last_exec_error: Exception | None = None
+
+    for idx, (cand_id, cand_model) in enumerate(attempt_entries):
+        if idx > 0:
+            yield (
+                "stage_update",
+                {
+                    "stage": "executing",
+                    "message": f"Primary executor failed; failing over to {cand_id}...",
+                },
+            )
+        exec_agent = Agent(
+            cand_model,
+            system_prompt=EXECUTOR_SYSTEM_PROMPT,
+            model_settings=build_model_settings(
+                cand_id,
+                first_event_timeout=12.0,
+                request_timeout=45.0,
+            ),
+            capabilities=[DetectLoops(action="error")],
+        )
+        attempt_chunks: list[str] = []
+        try:
+            async with exec_agent.run_stream(
+                spec_context,
+                usage_limits=UsageLimits(request_limit=4, tool_calls_limit=6),
+            ) as stream_result:
+                async for delta in stream_result.stream_text(delta=True):
+                    attempt_chunks.append(delta)
+                    yield ("token_delta", {"delta": delta})
+                usage = stream_result.usage
+                tokens_in += int(usage.input_tokens or 0)
+                tokens_out += int(usage.output_tokens or 0)
+                answered_model_name = stream_result.response.model_name
+            chunks = attempt_chunks
+            primary_id = cand_id
+            last_exec_error = None
+            break
+        except (*DEFAULT_FALLBACK_ON, FallbackExceptionGroup) as exc:
+            logger.warning(
+                "Primary executor attempt '%s' failed (%s); trying next fallback.",
+                cand_id,
+                type(exc).__name__,
+            )
+            last_exec_error = exc
+
+    if last_exec_error is not None:
+        raise last_exec_error
 
     if executor_model_override is None:
         primary_id = resolve_answered_model_id(
@@ -307,7 +339,7 @@ async def run_mode1_stream(
             usable_exec_chain,
             primary_id,
         )
-        _, executor_family = infer_provider_and_family(primary_id)
+    _, executor_family = infer_provider_and_family(primary_id)
 
     raw_draft = "".join(chunks)
     stage_latencies["executing"] = int((time.perf_counter() - t_exec) * 1000)

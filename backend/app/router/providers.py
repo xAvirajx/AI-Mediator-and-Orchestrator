@@ -48,7 +48,6 @@ STATIC_MODEL_CATALOG: tuple[ModelCatalogEntry, ...] = (
         family="qwen",
         free_limits="~40 RPM / 1M ctx",
         supports_native_json=True,
-        is_default_executor=True,
     ),
     ModelCatalogEntry(
         id="nim:nvidia/nemotron-3.5-lightning-30b-a3b",
@@ -77,6 +76,7 @@ STATIC_MODEL_CATALOG: tuple[ModelCatalogEntry, ...] = (
         family="google",
         free_limits="15 RPM / 500 RPD",
         supports_native_json=True,
+        is_default_executor=True,
     ),
     ModelCatalogEntry(
         id="google:gemini-helium",

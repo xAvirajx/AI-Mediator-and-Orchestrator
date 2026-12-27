@@ -9,6 +9,16 @@ interface HandoffDrawerProps {
   onResume: (content: string, forceAccept: boolean) => Promise<void>
 }
 
+const DASHBOARD_TOOL_PATTERN =
+  /\b(aws|amplify|supabase|cloudflare|vercel|github|neon|render|firecrawl|remotion|console|dashboard)\b/i
+
+function isDashboardTool(handoff: HandoffPacket): boolean {
+  return (
+    DASHBOARD_TOOL_PATTERN.test(handoff.tool_name) ||
+    DASHBOARD_TOOL_PATTERN.test(handoff.external_url ?? '')
+  )
+}
+
 export function HandoffDrawer({
   handoff,
   validating,
@@ -18,6 +28,15 @@ export function HandoffDrawer({
 }: HandoffDrawerProps) {
   const [pasteContent, setPasteContent] = useState('')
   const [copied, setCopied] = useState(false)
+  const hasPasteContent = pasteContent.trim().length > 0
+  const dashboardMode = isDashboardTool(handoff)
+  const displaySteps = dashboardMode
+    ? handoff.step_instructions.map((step) =>
+        /run it in the external tool|copy the verified prompt/i.test(step)
+          ? `Use the copyable spec below as reference while completing the steps in ${handoff.tool_name}.`
+          : step,
+      )
+    : handoff.step_instructions
 
   const handleCopy = async () => {
     try {
@@ -86,8 +105,14 @@ export function HandoffDrawer({
             <div className="font-mono text-[10px] uppercase tracking-wider text-[#667085]">
               Step Instructions
             </div>
+            {dashboardMode && (
+              <p className="mt-1.5 rounded border border-[#262F3D] bg-[#0B0D10] px-2.5 py-2 text-xs leading-relaxed text-[#FCD34D]">
+                Complete these steps in {handoff.tool_name} and paste back the resulting
+                config, URL, or summary.
+              </p>
+            )}
             <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-xs leading-relaxed text-[#F3F5F8]">
-              {handoff.step_instructions.map((step, idx) => (
+              {displaySteps.map((step, idx) => (
                 <li key={idx}>{step}</li>
               ))}
             </ol>
@@ -96,7 +121,7 @@ export function HandoffDrawer({
           <div>
             <div className="mb-1.5 flex items-center justify-between gap-2">
               <span className="font-mono text-[10px] uppercase tracking-wider text-[#667085]">
-                Copy-Ready Verified Prompt
+                {dashboardMode ? 'Copy-Ready Spec / Checklist' : 'Copy-Ready Verified Prompt'}
               </span>
               <button
                 type="button"
@@ -142,14 +167,16 @@ export function HandoffDrawer({
                 Inbound Gate Warning
               </div>
               <p className="mt-1 leading-relaxed">{warningMessage}</p>
-              <button
-                type="button"
-                disabled={validating}
-                onClick={() => void onResume(pasteContent, true)}
-                className="mt-2.5 rounded border border-[#F59E0B]/70 bg-[#F59E0B]/20 px-3 py-1.5 font-mono text-[11px] font-semibold text-[#F59E0B] transition-colors duration-150 hover:bg-[#F59E0B]/30 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Accept As-Is &amp; Continue
-              </button>
+              {hasPasteContent && (
+                <button
+                  type="button"
+                  disabled={validating}
+                  onClick={() => void onResume(pasteContent, true)}
+                  className="mt-2.5 rounded border border-[#F59E0B]/70 bg-[#F59E0B]/20 px-3 py-1.5 font-mono text-[11px] font-semibold text-[#F59E0B] transition-colors duration-150 hover:bg-[#F59E0B]/30 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Accept As-Is &amp; Continue
+                </button>
+              )}
             </div>
           )}
 

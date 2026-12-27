@@ -145,6 +145,7 @@ interface Mode2WorkspaceProps {
   presetTrigger?: { fixtureId: string; goal: string; nonce: number } | null
   onPresetConsumed?: () => void
   onRunIdChange?: (runId: string | null) => void
+  onHydratedRun?: (state: WorkflowRunState) => void
 }
 
 export function Mode2Workspace({
@@ -155,6 +156,7 @@ export function Mode2Workspace({
   presetTrigger,
   onPresetConsumed,
   onRunIdChange,
+  onHydratedRun,
 }: Mode2WorkspaceProps) {
   const [goal, setGoal] = useState(initialGoal?.text || PRESET_MVP_GOAL)
   const [allowDiscovery, setAllowDiscovery] = useState(true)
@@ -233,6 +235,7 @@ export function Mode2Workspace({
         )
         setDrawerDismissed(false)
         persistActiveRunId(hydrated.run_id)
+        onHydratedRun?.(hydrated)
       } catch {
         if (active) {
           persistActiveRunId(null)
@@ -243,7 +246,7 @@ export function Mode2Workspace({
     return () => {
       active = false
     }
-  }, [initialRunId, onRunIdChange])
+  }, [initialRunId, onHydratedRun, onRunIdChange])
 
   // Run Dagre layout ONCE per workflow run/plan identity — never on SSE status ticks.
   useEffect(() => {
@@ -481,6 +484,11 @@ export function Mode2Workspace({
       setLoading(true)
       setError(null)
       setHandoffWarning(null)
+      setRunState(null)
+      setSelectedNodeId(null)
+      laidOutRunIdRef.current = null
+      persistActiveRunId(null)
+      onRunIdChange?.(null)
       setCopiedPrompt(false)
       setStreamedBuffers({})
       setDrawerDismissed(false)
@@ -630,7 +638,20 @@ export function Mode2Workspace({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setGoal(PRESET_MVP_GOAL)}
+              onClick={() => {
+                abortRef.current?.abort()
+                setGoal(PRESET_MVP_GOAL)
+                setError(null)
+                setHandoffWarning(null)
+                setRunState(null)
+                setSelectedNodeId(null)
+                setStreamedBuffers({})
+                setDrawerDismissed(false)
+                setRecordingState('idle')
+                laidOutRunIdRef.current = null
+                persistActiveRunId(null)
+                onRunIdChange?.(null)
+              }}
               className="rounded border border-[#262F3D] bg-[#0B0D10] px-2 py-1 font-mono text-[10px] text-[#9AA4B2] transition-colors duration-150 hover:bg-[#1B212B] hover:text-[#F3F5F8]"
             >
               Load MVP Stack Preset
@@ -690,6 +711,7 @@ export function Mode2Workspace({
                 !runState ||
                 executing ||
                 loading ||
+                runState.status === 'AWAITING_HANDOFF' ||
                 runState.status === 'COMPLETED' ||
                 runState.status === 'FAILED'
               }
@@ -927,25 +949,27 @@ export function Mode2Workspace({
                     </p>
                   </div>
 
-                  <div>
-                    <div className="font-mono text-[10px] uppercase tracking-wider text-[#667085]">
-                      Verified URL
+                  {selectedNode.execution_mode === 'guided_handoff' && (
+                    <div>
+                      <div className="font-mono text-[10px] uppercase tracking-wider text-[#667085]">
+                        Verified URL
+                      </div>
+                      {selectedNode.official_url ? (
+                        <a
+                          href={selectedNode.official_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mt-0.5 inline-block break-all font-mono text-[11px] text-[#10B981] hover:underline"
+                        >
+                          {selectedNode.official_url}
+                        </a>
+                      ) : (
+                        <span className="mt-0.5 block font-mono text-[11px] text-[#667085]">
+                          local-only
+                        </span>
+                      )}
                     </div>
-                    {selectedNode.official_url ? (
-                      <a
-                        href={selectedNode.official_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-0.5 inline-block break-all font-mono text-[11px] text-[#10B981] hover:underline"
-                      >
-                        {selectedNode.official_url}
-                      </a>
-                    ) : (
-                      <span className="mt-0.5 block font-mono text-[11px] text-[#667085]">
-                        local-only
-                      </span>
-                    )}
-                  </div>
+                  )}
 
                   {selectedNodeState?.verification_report && (
                     <div className="rounded border border-[#262F3D] bg-[#0B0D10] p-2.5">

@@ -68,5 +68,5 @@ uv run python benchmarks/mode1_verification_eval.py
 uv run ruff check backend tests
 uv run ty check backend/app
 npm --prefix frontend run build
-npx --prefix frontend playwright test tests/e2e/test_app_playwright.spec.ts
+frontend/node_modules/.bin/playwright test tests/e2e/test_app_playwright.spec.ts
 ```

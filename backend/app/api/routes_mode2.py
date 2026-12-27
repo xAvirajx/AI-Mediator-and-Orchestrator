@@ -8,6 +8,13 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.sse import EventSourceResponse, format_sse_event
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic_ai.exceptions import (
+    FallbackExceptionGroup,
+    ModelAPIError,
+    ModelRequestTimeout,
+    UnexpectedModelBehavior,
+    UsageLimitExceeded,
+)
 from starlette.types import Receive, Scope, Send
 
 from backend.app.config import get_settings
@@ -152,10 +159,32 @@ async def create_mode2_plan(
             allow_web_discovery=body.allow_web_discovery,
             executor_model=body.executor_model,
         )
+    except (ModelRequestTimeout, TimeoutError) as exc:
+        raise HTTPException(
+            status_code=504,
+            detail=sanitize_error_message(f"Planner timed out: {exc}"),
+        ) from exc
+    except (
+        ModelAPIError,
+        UnexpectedModelBehavior,
+        UsageLimitExceeded,
+        FallbackExceptionGroup,
+    ) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=sanitize_error_message(f"{type(exc).__name__}: {exc}"),
+        ) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise HTTPException(status_code=503, detail=sanitize_error_message(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail=sanitize_error_message(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=sanitize_error_message(f"DAG planning failed ({type(exc).__name__}): {exc}"),
+        ) from exc
 
     state = create_initial_run_state(
         plan=plan,

@@ -1,10 +1,3 @@
----
-
-### FILE 2: `AGENTS.md`
-
-*(Strictly under 60 lines — 52 lines total; symlink via `ln -s AGENTS.md CLAUDE.md`.)*
-
-```markdown
 # AGENTS.md — Project Invariants
 
 ## Commands
@@ -16,7 +9,7 @@
 - Frontend dev: `npm --prefix frontend run dev`
 - Frontend lint: `npm --prefix frontend run lint`
 - Frontend typecheck: `npx --prefix frontend tsc --noEmit`
-- E2E (Replay Mode): `npx --prefix frontend playwright test tests/e2e/test_app_playwright.spec.ts`
+- E2E (Replay Mode): `frontend/node_modules/.bin/playwright test tests/e2e/test_app_playwright.spec.ts`
 
 ## Locked Dec-2026 Pins & Banned Legacy APIs
 - Pin: `fastapi==0.168.5` (`fastapi.sse`), `pydantic-ai==2.84.0`, `pydantic==2.14.4`, `pydantic-ai-harness==1.0.0` (`DetectLoops` only), `pydantic-monty==1.7.0`, `ddgs==9.16.1`, `fastmcp==4.2.11`, `@xyflow/react@13.0.3`, `tailwindcss@4.3.5`, `diff@9.0.0`.

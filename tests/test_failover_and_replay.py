@@ -254,5 +254,5 @@ def test_openrouter_filter_and_asd_ste100_rule() -> None:
     assert "ollama:gemma4:12b" in narrower_chain
 
     exec_chain = get_executor_chain()
-    assert exec_chain[0] == "nim:qwen/qwen4-35b-a3b"
+    assert exec_chain[0] == "google:gemini-3.5-flash-lite"
     assert "openrouter:openrouter/free" in exec_chain
