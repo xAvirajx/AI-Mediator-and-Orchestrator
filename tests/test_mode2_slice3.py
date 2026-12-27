@@ -359,8 +359,12 @@ def test_mode2_plan_endpoint_replay_mode_zero_network(monkeypatch: pytest.Monkey
         )
         assert resp.status_code == 200, resp.text
         data = resp.json()
-        assert data["served_from_replay"] is True
-        plan = data["plan"]
+        assert "run_id" in data
+        assert "state" in data
+        state = data["state"]
+        assert state["status"] == "PENDING"
+        assert state["served_from_replay"] is True
+        plan = state["graph"]
         assert plan["served_from_replay"] is True
         assert 2 <= len(plan["nodes"]) <= 6
         serialized = json.dumps(plan)
@@ -371,4 +375,8 @@ def test_mode2_plan_endpoint_replay_mode_zero_network(monkeypatch: pytest.Monkey
         tools_resp = client.get("/api/v1/tools")
         assert tools_resp.status_code == 200
         tools_data = tools_resp.json()
-        assert 12 <= len(tools_data["tools"]) <= 18
+        assert "local_executable" in tools_data
+        assert "external_closed" in tools_data
+        assert "mcp_servers" in tools_data
+        total_tools = len(tools_data["local_executable"]) + len(tools_data["external_closed"])
+        assert 12 <= total_tools <= 18

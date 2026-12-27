@@ -29,7 +29,7 @@ MONTY_STDLIB_ALLOWLIST: frozenset[str] = frozenset(
 DEFAULT_MAX_FEED_DURATION_SECS = 2.0
 DEFAULT_MAX_MEMORY_BYTES = 32_000_000
 DEFAULT_MAX_RECURSION_DEPTH = 200
-DEFAULT_REQUEST_TIMEOUT_SECS = 5.0
+DEFAULT_REQUEST_TIMEOUT_SECS = 8.0
 
 PLACEHOLDER_HOSTS: frozenset[str] = frozenset(
     {
@@ -318,6 +318,66 @@ async def _run_monty_snippet(
         feed_duration_limit_grace=0.5,
     ) as temp_pool:
         return await _execute_in_pool(temp_pool, code, limits=limits)
+
+
+async def execute_monty_sandbox(
+    code: str,
+    *,
+    max_feed_duration_secs: float = 5.0,
+    max_memory: int = 64_000_000,
+    max_recursion_depth: int = DEFAULT_MAX_RECURSION_DEPTH,
+) -> tuple[Literal["passed", "failed", "skipped_external_deps"], str | None, str | None]:
+    """Execute pure/stdlib Python via the shared Monty 1.7.0 + ty pool."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as exc:
+        return "failed", None, f"SyntaxError at line {exc.lineno}: {exc.msg}"
+
+    external_imports = _find_external_imports(tree)
+    if external_imports:
+        return (
+            "skipped_external_deps",
+            None,
+            f"External imports are disallowed in Monty sandbox: {', '.join(external_imports)}",
+        )
+
+    limits = pm.ResourceLimits(
+        max_feed_duration_secs=max_feed_duration_secs,
+        max_total_sleep_secs=max_feed_duration_secs,
+        max_memory=max_memory,
+        max_recursion_depth=max_recursion_depth,
+    )
+
+    async def _run_value(
+        pool: pm.AsyncMonty,
+    ) -> tuple[Literal["passed", "failed"], str | None, str | None]:
+        try:
+            async with pool.checkout(
+                limits=limits,
+                type_check=True,
+                type_check_format="concise",
+            ) as session:
+                result = await session.feed_run(
+                    code,
+                    external_lookup={},
+                    print_callback=lambda *_: None,
+                )
+            return "passed", "" if result is None else str(result), None
+        except MONTY_INFRA_ERRORS:
+            raise
+        except pm.MontyError as exc:
+            return "failed", None, _format_monty_error(exc)
+
+    if _monty_pool is not None and _monty_ready:
+        return await _run_value(_monty_pool)
+
+    async with pm.AsyncMonty(
+        min_processes=1,
+        max_processes=1,
+        request_timeout=max(DEFAULT_REQUEST_TIMEOUT_SECS, max_feed_duration_secs + 2.0),
+        feed_duration_limit_grace=0.5,
+    ) as temp_pool:
+        return await _run_value(temp_pool)
 
 
 async def run_deterministic_checks(

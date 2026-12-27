@@ -4,9 +4,14 @@ from collections import deque
 from uuid import uuid4
 
 from pydantic_ai import Agent, ModelRetry, ToolOutput, UsageLimits
+from pydantic_ai.models import Model
+from pydantic_ai.settings import ModelSettings
 
 from backend.app.config import Settings, get_settings
-from backend.app.mode2.discovery import discover_external_tools
+from backend.app.mode2.discovery import (
+    discover_external_tools,
+    estimate_local_coverage_confidence,
+)
 from backend.app.mode2.registry import (
     LOCAL_AUTO_EXEC_IDS,
     format_registry_index,
@@ -15,7 +20,7 @@ from backend.app.mode2.registry import (
 from backend.app.router.model_policy import (
     build_configured_chain_models,
     build_fallback_capability,
-    get_executor_chain,
+    get_planner_chain,
 )
 from backend.app.router.providers import build_model_settings, validate_groq_budget
 from backend.app.schemas import DAGPlan, DiscoveredToolSource, ToolRegistryEntry
@@ -152,37 +157,61 @@ async def plan_dag(
     settings: Settings | None = None,
     allow_web_discovery: bool = True,
     executor_model: str | None = None,
+    model_override: Model | None = None,
 ) -> DAGPlan:
+    del executor_model  # Planner uses dedicated role chain per architecture spec.
     cfg = settings or get_settings()
     entries = registry_entries or load_tools_registry(cfg.tools_registry_path)
     registry_map = {entry.id: entry for entry in entries}
 
     discovered: list[DiscoveredToolSource] = []
     if allow_web_discovery:
-        discovered = await discover_external_tools(goal, settings=cfg)
+        coverage = estimate_local_coverage_confidence(goal, entries)
+        discovered = await discover_external_tools(
+            goal,
+            settings=cfg,
+            local_coverage_confidence=coverage,
+            enrich_with_jina=True,
+            extract_with_llm=bool(cfg.gemini_api_key),
+        )
 
     allowed_discovered_urls = {src.url for src in discovered}
     registry_text = format_registry_index(entries)
     discovered_text = (
         "\n".join(
-            f"- {s.name} | provider={s.provider} | url={s.url} | snippet={s.snippet[:160]}"
+            f"- {s.name} | mode=guided_handoff | provider={s.provider} | "
+            f"url={s.url} | snippet={s.snippet[:160]}"
             for s in discovered
         )
         if discovered
         else "(none — use only Tool Registry URLs)"
     )
 
-    chain = get_executor_chain(executor_model)
-    usable_chain: list[str] = []
-    for mid in chain:
-        if mid.startswith("groq:"):
-            try:
-                validate_groq_budget(mid, goal + registry_text)
-            except ValueError:
-                continue
-        usable_chain.append(mid)
+    nim_ultra_id = "nim:nvidia/nemotron-3-ultra-550b-a55b"
+    per_model_settings: dict[str, ModelSettings] = {
+        nim_ultra_id: {"extra_body": {"reasoning_effort": "medium"}},
+    }
 
-    primary_id, primary_model, fallback_models = build_configured_chain_models(usable_chain, cfg)
+    if model_override is not None:
+        primary_id = get_planner_chain()[0]
+        primary_model: Model = model_override
+        fallback_models: list[Model] = []
+    else:
+        chain = get_planner_chain()
+        usable_chain: list[str] = []
+        for mid in chain:
+            if mid.startswith("groq:"):
+                try:
+                    validate_groq_budget(mid, goal + registry_text)
+                except ValueError:
+                    continue
+            usable_chain.append(mid)
+        primary_id, primary_model, fallback_models = build_configured_chain_models(
+            usable_chain,
+            cfg,
+            per_model_settings=per_model_settings,
+        )
+
     capabilities = [build_fallback_capability(*fallback_models)] if fallback_models else []
 
     agent: Agent[None, DAGPlan] = Agent(

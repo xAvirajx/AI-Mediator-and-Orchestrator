@@ -141,12 +141,22 @@ export interface ToolRegistryEntry {
   tradeoffs: string[]
 }
 
+export interface MCPServerConfig {
+  server_id: string
+  transport: 'streamable-http' | 'sse'
+  url: string
+  include_instructions: false
+  enabled: boolean
+}
+
 export interface DiscoveredToolSource {
   name: string
   url: string
   snippet: string
   provider: 'exa' | 'tavily' | 'ddgs' | 'registry'
   http_status: number
+  execution_mode?: 'guided_handoff'
+  discovery_confidence?: number
 }
 
 export interface DAGNodeSpec {
@@ -165,6 +175,8 @@ export interface DAGNodeSpec {
     | 'python_code'
     | 'plain_text'
     | 'artifact_url_or_text'
+  verification_criteria?: string | null
+  input_contract?: string | null
 }
 
 export interface DAGEdgeSpec {
@@ -184,6 +196,64 @@ export interface DAGPlan {
   planner_model: string | null
 }
 
+export interface HandoffPacket {
+  interrupt_id: string
+  run_id: string
+  node_id: string
+  tool_name: string
+  tool_selection_rationale: string
+  external_url: string | null
+  step_instructions: string[]
+  copy_ready_verified_prompt: string
+  expected_return_format: string
+  expected_return_schema: Record<string, unknown>
+  prompt_verification_score: number
+}
+
+export type NodeStatus =
+  | 'PENDING'
+  | 'RUNNING'
+  | 'VERIFYING'
+  | 'FIXING'
+  | 'AWAITING_HANDOFF'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'SKIPPED'
+
+export type WorkflowRunStatus =
+  | 'PENDING'
+  | 'RUNNING'
+  | 'AWAITING_HANDOFF'
+  | 'COMPLETED'
+  | 'FAILED'
+
+export interface NodeExecutionState {
+  node_id: string
+  status: NodeStatus
+  raw_output: string | null
+  verified_output: string | null
+  verification_report: VerificationReport | null
+  handoff_packet: HandoffPacket | null
+  user_handoff_input: string | null
+  retries_used: number
+  latency_ms: number
+  error_message: string | null
+}
+
+export interface WorkflowRunState {
+  run_id: string
+  user_goal: string
+  status: WorkflowRunStatus
+  selected_executor_model: string
+  graph: DAGPlan
+  node_states: Record<string, NodeExecutionState>
+  active_handoff: HandoffPacket | null
+  final_output: string | null
+  served_from_replay: boolean
+  created_at: string
+  updated_at: string
+}
+
 export interface Mode2PlanRequest {
   goal: string
   executor_model?: string
@@ -193,12 +263,70 @@ export interface Mode2PlanRequest {
 }
 
 export interface Mode2PlanResponse {
-  plan_id: string
-  plan: DAGPlan
-  served_from_replay: boolean
+  run_id: string
+  state: WorkflowRunState
+}
+
+export interface Mode2ResumeRequest {
+  interrupt_id: string
+  content: string
+  force_accept?: boolean
+  replay_mode?: boolean
+}
+
+export interface Mode2SSEHandlers {
+  onRunStarted?: (data: {
+    run_id: string
+    status: string
+    served_from_replay: boolean
+  }) => void
+  onNodeStatus?: (data: {
+    run_id: string
+    node_id: string
+    status: NodeStatus
+    execution_mode?: ExecutionMode
+    retries_used?: number
+    latency_ms?: number
+    error_message?: string | null
+  }) => void
+  onTokenDelta?: (data: {
+    run_id: string
+    node_id: string
+    delta: string
+  }) => void
+  onNodeVerified?: (data: {
+    run_id: string
+    node_id: string
+    status: NodeStatus
+    verified_output: string
+    verification_report: VerificationReport
+    retries_used: number
+    latency_ms: number
+  }) => void
+  onHandoffInterrupt?: (data: HandoffPacket) => void
+  onHandoffValidating?: (data: {
+    run_id: string
+    node_id: string
+    interrupt_id: string
+  }) => void
+  onHandoffValidationWarning?: (data: {
+    run_id: string
+    node_id: string
+    interrupt_id: string
+    message: string
+    verification_report: VerificationReport
+  }) => void
+  onRunFinished?: (data: WorkflowRunState) => void
+  onRunError?: (data: {
+    run_id?: string
+    node_id?: string
+    error_type: string
+    message: string
+  }) => void
 }
 
 export interface ToolsRegistryResponse {
-  tools: ToolRegistryEntry[]
-  local_auto_exec_ids: string[]
+  local_executable: ToolRegistryEntry[]
+  external_closed: ToolRegistryEntry[]
+  mcp_servers: MCPServerConfig[]
 }

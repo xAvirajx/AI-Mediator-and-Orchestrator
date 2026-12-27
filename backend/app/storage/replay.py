@@ -75,3 +75,45 @@ async def play_mode1_replay_stream(
 
     yield ("stage_update", {"stage": "complete", "message": "Replay stream complete."})
     yield ("run_finished", result.model_dump(mode="json"))
+
+
+_MODE2_REPLAY_NODE_OUTPUTS: dict[str, str] = {
+    "gather_quotas": (
+        "### 2026 Free-Tier Quotas (Replay Fixture)\n"
+        "- **AWS Amplify Basic:** 12-month Free Tier build minutes and hosting; "
+        "requires billing card and manual AWS Budget alert for strict $0 stops.\n"
+        "- **Vercel Hobby:** $0/mo non-commercial plan with Git previews and hard hobby caps.\n"
+        "- **Supabase Free:** 2 active projects, 500 MB Postgres, Auth MAUs, "
+        "auto-pauses after 7 days idle."
+    ),
+    "cost_cap_check": (
+        '{\n'
+        '  "scenarios": [\n'
+        '    {"visits": 1000, "amplify_usd": 0, "vercel_supabase_usd": 0, '
+        '"hard_stop": "vercel+supabase"},\n'
+        '    {"visits": 10000, "amplify_usd": 0, "vercel_supabase_usd": 0, '
+        '"hard_stop": "vercel+supabase"},\n'
+        '    {"visits": 50000, "amplify_usd": "overage-risk", '
+        '"vercel_supabase_usd": 0, "idle_pause_days": 7}\n'
+        '  ]\n'
+        '}'
+    ),
+    "synthesize_decision": (
+        "### Recommendation: Vercel Hobby + Supabase Free\n\n"
+        "| Criterion | AWS Amplify Basic | Vercel + Supabase Free |\n"
+        "| --- | --- | --- |\n"
+        "| $0/mo Guarantee | 12-mo free tier, card required | Hard hobby caps, no card |\n"
+        "| Postgres + Auth | Extra IAM/Cognito/RDS wiring | Built-in 500 MB Postgres + Auth |\n"
+        "| Idle Behavior | Always on within allowance | Free project pauses after 7 idle days |\n\n"
+        "**Decision:** Use **Vercel Hobby + Supabase Free** for a zero-surprise $0/mo MVP "
+        "(non-commercial)."
+    ),
+}
+
+
+def get_mode2_replay_node_output(node_id: str, title: str, expected_format: str) -> str:
+    if node_id in _MODE2_REPLAY_NODE_OUTPUTS:
+        return _MODE2_REPLAY_NODE_OUTPUTS[node_id]
+    if expected_format == "json":
+        return json.dumps({"node_id": node_id, "title": title, "replay": True}, indent=2)
+    return f"Verified replay output for **{title}** (`{node_id}`)."

@@ -1,23 +1,43 @@
 from __future__ import annotations
 
+import asyncio
+import json
+from collections.abc import AsyncIterator
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.sse import EventSourceResponse, format_sse_event
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.config import get_settings
 from backend.app.mode2.planner import plan_dag, validate_dag_plan
 from backend.app.mode2.registry import (
-    LOCAL_AUTO_EXEC_IDS,
+    load_mcp_servers,
     load_tools_registry,
     load_tools_registry_map,
+    split_registry_entries,
 )
+from backend.app.mode2.runner import (
+    create_initial_run_state,
+    resume_workflow_node_stream,
+    run_workflow_stream,
+)
+from backend.app.router.providers import validate_model_id
 from backend.app.schemas import DAGPlan
 from backend.app.storage.sqlite_store import SQLiteStore
 
 router = APIRouter(prefix="/api/v1", tags=["mode2"])
 
 DEFAULT_MODE2_FIXTURE_ID = "mode2_mvp_stack_plan"
+_run_locks: dict[str, asyncio.Lock] = {}
+
+
+def _get_run_lock(run_id: str) -> asyncio.Lock:
+    lock = _run_locks.get(run_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _run_locks[run_id] = lock
+    return lock
 
 
 class Mode2PlanRequest(BaseModel):
@@ -30,13 +50,31 @@ class Mode2PlanRequest(BaseModel):
     replay_fixture_id: str | None = None
 
 
+class Mode2StreamRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    replay_mode: bool = False
+
+
+class Mode2ResumeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    interrupt_id: str = Field(..., min_length=3, max_length=80)
+    content: str = Field(default="", max_length=50000)
+    force_accept: bool = False
+    replay_mode: bool = False
+
+
 @router.get("/tools")
 async def list_tools() -> dict[str, Any]:
     settings = get_settings()
     entries = load_tools_registry(settings.tools_registry_path)
+    mcp_servers = load_mcp_servers(settings.tools_registry_path)
+    local_executable, external_closed = split_registry_entries(entries)
     return {
-        "tools": [entry.model_dump(mode="json") for entry in entries],
-        "local_auto_exec_ids": sorted(LOCAL_AUTO_EXEC_IDS),
+        "local_executable": [e.model_dump(mode="json") for e in local_executable],
+        "external_closed": [e.model_dump(mode="json") for e in external_closed],
+        "mcp_servers": [s.model_dump(mode="json") for s in mcp_servers],
     }
 
 
@@ -45,12 +83,18 @@ async def create_mode2_plan(
     body: Mode2PlanRequest,
     request: Request,
 ) -> dict[str, Any]:
+    if body.executor_model is not None:
+        try:
+            validate_model_id(body.executor_model)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     settings = get_settings()
+    store: SQLiteStore = request.app.state.sqlite_store
     registry_entries = load_tools_registry(settings.tools_registry_path)
     registry_map = load_tools_registry_map(settings.tools_registry_path)
 
     if body.replay_mode:
-        store: SQLiteStore = request.app.state.sqlite_store
         cache_key = body.replay_fixture_id or DEFAULT_MODE2_FIXTURE_ID
         fixture = await store.get_replay_fixture(cache_key)
         if fixture is None:
@@ -62,10 +106,16 @@ async def create_mode2_plan(
         raw_plan["served_from_replay"] = True
         plan = DAGPlan.model_validate(raw_plan)
         validate_dag_plan(plan, registry_map)
+        state = create_initial_run_state(
+            plan=plan,
+            user_goal=body.goal,
+            selected_executor_model=body.executor_model,
+            served_from_replay=True,
+        )
+        await store.save_workflow_run(state, replay_cache_key=cache_key)
         return {
-            "plan_id": plan.plan_id,
-            "plan": plan.model_dump(mode="json"),
-            "served_from_replay": True,
+            "run_id": state.run_id,
+            "state": state.model_dump(mode="json"),
         }
 
     try:
@@ -81,8 +131,144 @@ async def create_mode2_plan(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    state = create_initial_run_state(
+        plan=plan,
+        user_goal=body.goal,
+        selected_executor_model=body.executor_model,
+        served_from_replay=False,
+    )
+    await store.save_workflow_run(state)
     return {
-        "plan_id": plan.plan_id,
-        "plan": plan.model_dump(mode="json"),
-        "served_from_replay": False,
+        "run_id": state.run_id,
+        "state": state.model_dump(mode="json"),
     }
+
+
+@router.get("/mode2/runs/{run_id}")
+async def get_mode2_run(run_id: str, request: Request) -> dict[str, Any]:
+    store: SQLiteStore = request.app.state.sqlite_store
+    state = await store.get_workflow_run(run_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail=f"Workflow run not found: {run_id}")
+    return state.model_dump(mode="json")
+
+
+@router.post("/mode2/runs/{run_id}/stream")
+async def stream_mode2_run(
+    run_id: str,
+    body: Mode2StreamRequest,
+    request: Request,
+) -> EventSourceResponse:
+    store: SQLiteStore = request.app.state.sqlite_store
+    state = await store.get_workflow_run(run_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail=f"Workflow run not found: {run_id}")
+
+    lock = _get_run_lock(run_id)
+    if lock.locked():
+        raise HTTPException(
+            status_code=409,
+            detail=f"Workflow run '{run_id}' already has an active stream.",
+        )
+
+    settings = get_settings()
+
+    async def _event_stream() -> AsyncIterator[bytes]:
+        async with lock:
+            try:
+                async for event_name, payload in run_workflow_stream(
+                    run_id=run_id,
+                    store=store,
+                    replay_mode=body.replay_mode,
+                    settings=settings,
+                ):
+                    yield format_sse_event(
+                        event=event_name,
+                        data_str=json.dumps(payload),
+                    )
+            except Exception as exc:
+                yield format_sse_event(
+                    event="run_error",
+                    data_str=json.dumps(
+                        {
+                            "run_id": run_id,
+                            "error_type": type(exc).__name__,
+                            "message": str(exc),
+                        }
+                    ),
+                )
+
+    return EventSourceResponse(_event_stream())
+
+
+@router.post("/mode2/runs/{run_id}/nodes/{node_id}/resume")
+async def resume_mode2_node(
+    run_id: str,
+    node_id: str,
+    body: Mode2ResumeRequest,
+    request: Request,
+) -> EventSourceResponse:
+    store: SQLiteStore = request.app.state.sqlite_store
+    state = await store.get_workflow_run(run_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail=f"Workflow run not found: {run_id}")
+
+    node_state = state.node_states.get(node_id)
+    if node_state is None:
+        raise HTTPException(status_code=404, detail=f"Workflow node not found: {node_id}")
+
+    active = state.active_handoff
+    if (
+        node_state.status != "AWAITING_HANDOFF"
+        or active is None
+        or active.node_id != node_id
+        or active.interrupt_id != body.interrupt_id
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "interrupt_id conflict: node is not awaiting handoff with "
+                f"interrupt_id '{body.interrupt_id}'."
+            ),
+        )
+
+    lock = _get_run_lock(run_id)
+    if lock.locked():
+        raise HTTPException(
+            status_code=409,
+            detail=f"Workflow run '{run_id}' already has an active resume stream.",
+        )
+
+    settings = get_settings()
+
+    async def _event_stream() -> AsyncIterator[bytes]:
+        async with lock:
+            try:
+                async for event_name, payload in resume_workflow_node_stream(
+                    run_id=run_id,
+                    node_id=node_id,
+                    interrupt_id=body.interrupt_id,
+                    content=body.content,
+                    force_accept=body.force_accept,
+                    store=store,
+                    replay_mode=body.replay_mode,
+                    settings=settings,
+                ):
+                    yield format_sse_event(
+                        event=event_name,
+                        data_str=json.dumps(payload),
+                    )
+            except Exception as exc:
+                yield format_sse_event(
+                    event="run_error",
+                    data_str=json.dumps(
+                        {
+                            "run_id": run_id,
+                            "node_id": node_id,
+                            "error_type": type(exc).__name__,
+                            "message": str(exc),
+                        }
+                    ),
+                )
+
+    return EventSourceResponse(_event_stream())

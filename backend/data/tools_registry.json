@@ -1,6 +1,7 @@
-[
-  {
-    "id": "web_search",
+{
+  "tools": [
+    {
+      "id": "web_search",
     "name": "Web Search",
     "category": "local_research",
     "execution_mode": "auto_exec",
@@ -271,4 +272,14 @@
       "Free managed Postgres expires after 30 days"
     ]
   }
-]
+],
+  "mcp_servers": [
+    {
+      "server_id": "local_docs_mcp",
+      "transport": "streamable-http",
+      "url": "http://127.0.0.1:8702/mcp",
+      "include_instructions": false,
+      "enabled": false
+    }
+  ]
+}

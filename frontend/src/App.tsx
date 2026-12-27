@@ -6,13 +6,32 @@ import { TopBar, type ActiveMode } from './components/TopBar'
 import type { ModelInfo } from './types/contracts'
 
 const DEFAULT_MODEL = 'nim:qwen/qwen4-35b-a3b'
+const ACTIVE_RUN_STORAGE_KEY = 'mediator_active_mode2_run_id'
+
+function getInitialRunId(): string | null {
+  try {
+    const params = new URLSearchParams(window.location.search)
+    const fromUrl = params.get('run_id')
+    if (fromUrl) return fromUrl
+    return window.localStorage.getItem(ACTIVE_RUN_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
 
 export function App() {
-  const [activeMode, setActiveMode] = useState<ActiveMode>('mode1')
+  const [initialRunId, setInitialRunId] = useState<string | null>(() => getInitialRunId())
+  const [activeMode, setActiveMode] = useState<ActiveMode>(
+    initialRunId ? 'mode2' : 'mode1',
+  )
   const [models, setModels] = useState<ModelInfo[]>([])
   const [selectedModel, setSelectedModel] = useState(DEFAULT_MODEL)
   const [replayMode, setReplayMode] = useState(true)
   const [providersConfigured, setProvidersConfigured] = useState<string[]>([])
+  const [escalatedGoal, setEscalatedGoal] = useState<{
+    text: string
+    nonce: number
+  } | null>(null)
 
   useEffect(() => {
     let active = true
@@ -40,6 +59,23 @@ export function App() {
     }
   }, [])
 
+  const handleEscalateToMode2 = (promptText: string) => {
+    setInitialRunId(null)
+    try {
+      window.localStorage.removeItem(ACTIVE_RUN_STORAGE_KEY)
+      const url = new URL(window.location.href)
+      url.searchParams.delete('run_id')
+      window.history.replaceState({}, '', url.toString())
+    } catch {
+      // Ignore storage/history restrictions.
+    }
+    setEscalatedGoal((prev) => ({
+      text: promptText,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }))
+    setActiveMode('mode2')
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-[#0B0D10] text-[#F3F5F8]">
       <TopBar
@@ -53,9 +89,19 @@ export function App() {
         providersConfigured={providersConfigured}
       />
       {activeMode === 'mode1' ? (
-        <Mode1Workspace selectedModel={selectedModel} replayMode={replayMode} />
+        <Mode1Workspace
+          selectedModel={selectedModel}
+          replayMode={replayMode}
+          onEscalateToMode2={handleEscalateToMode2}
+        />
       ) : (
-        <Mode2Workspace selectedModel={selectedModel} replayMode={replayMode} />
+        <Mode2Workspace
+          selectedModel={selectedModel}
+          replayMode={replayMode}
+          initialGoal={escalatedGoal}
+          initialRunId={initialRunId}
+          onRunIdChange={setInitialRunId}
+        />
       )}
     </div>
   )

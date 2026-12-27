@@ -6,6 +6,7 @@ import { DiffInspector } from './DiffInspector'
 interface Mode1WorkspaceProps {
   selectedModel: string
   replayMode: boolean
+  onEscalateToMode2?: (promptText: string) => void
 }
 
 type StageKey =
@@ -27,7 +28,11 @@ const STAGES: { key: Exclude<StageKey, 'idle' | 'error'>; label: string }[] = [
   { key: 'complete', label: 'complete' },
 ]
 
-export function Mode1Workspace({ selectedModel, replayMode }: Mode1WorkspaceProps) {
+export function Mode1Workspace({
+  selectedModel,
+  replayMode,
+  onEscalateToMode2,
+}: Mode1WorkspaceProps) {
   const [prompt, setPrompt] = useState(
     'Summarize the CAP theorem in three concise bullet points for backend engineers.',
   )
@@ -267,6 +272,38 @@ export function Mode1Workspace({ selectedModel, replayMode }: Mode1WorkspaceProp
                   {assumption}
                 </span>
               ))}
+            </div>
+          )}
+          {intentSpec.suggest_mode2_escalation && (
+            <div
+              role="region"
+              aria-label="Mode 2 escalation suggestion"
+              className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded border border-[#F59E0B]/50 bg-[#F59E0B]/10 px-3 py-2.5"
+            >
+              <div className="min-w-0">
+                <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#F59E0B]">
+                  Multi-Tool Workflow Recommended
+                </div>
+                <p className="mt-0.5 text-xs text-[#F3F5F8]">
+                  {intentSpec.escalation_reason ??
+                    'This task involves multiple tools or external SaaS steps better suited for a Mode 2 DAG.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onEscalateToMode2?.(prompt)}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded bg-[#F59E0B] px-3 py-1.5 text-xs font-semibold text-[#0B0D10] transition-colors duration-150 hover:bg-[#D98A09]"
+              >
+                <span>Escalate to Multi-Tool Workflow</span>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 16 16"
+                  fill="currentColor"
+                  className="h-3.5 w-3.5 translate-x-[1px]"
+                >
+                  <path d="M4 2.75a.75.75 0 0 1 1.14-.64l8 5.25a.75.75 0 0 1 0 1.28l-8 5.25A.75.75 0 0 1 4 13.25V2.75Z" />
+                </svg>
+              </button>
             </div>
           )}
         </section>

@@ -1,14 +1,164 @@
 import type {
   HealthResponse,
+  HandoffPacket,
   IntentSpec,
   MediatorResult,
   Mode1MediateRequest,
   Mode1SSEHandlers,
   Mode2PlanRequest,
   Mode2PlanResponse,
+  Mode2ResumeRequest,
+  Mode2SSEHandlers,
   ModelInfo,
+  NodeStatus,
   ToolsRegistryResponse,
+  VerificationReport,
+  WorkflowRunState,
 } from '../types/contracts'
+
+async function extractErrorDetail(res: Response): Promise<string> {
+  let detail = `HTTP ${res.status}`
+  try {
+    const errBody = (await res.json()) as { detail?: string }
+    if (errBody.detail) detail = errBody.detail
+  } catch {
+    // Keep HTTP status fallback.
+  }
+  return detail
+}
+
+async function consumeSSEStream(
+  res: Response,
+  onEvent: (eventName: string, payload: unknown) => void,
+): Promise<void> {
+  if (!res.ok || !res.body) {
+    throw new Error(await extractErrorDetail(res))
+  }
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  const dispatch = (rawEvent: string) => {
+    let eventName = 'message'
+    const dataLines: string[] = []
+    for (const line of rawEvent.split(/\r?\n/)) {
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim()
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim())
+      }
+    }
+    if (dataLines.length === 0) return
+    const parsed = JSON.parse(dataLines.join('\n')) as unknown
+    onEvent(eventName, parsed)
+  }
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const parts = buffer.split(/\r?\n\r?\n/)
+    buffer = parts.pop() ?? ''
+    for (const part of parts) {
+      if (part.trim()) dispatch(part)
+    }
+  }
+
+  if (buffer.trim()) {
+    dispatch(buffer)
+  }
+}
+
+function dispatchMode2Event(
+  eventName: string,
+  parsed: unknown,
+  handlers: Mode2SSEHandlers,
+): void {
+  switch (eventName) {
+    case 'run_started':
+      handlers.onRunStarted?.(
+        parsed as {
+          run_id: string
+          status: string
+          served_from_replay: boolean
+        },
+      )
+      break
+    case 'node_status':
+      handlers.onNodeStatus?.(
+        parsed as {
+          run_id: string
+          node_id: string
+          status: NodeStatus
+          retries_used?: number
+          latency_ms?: number
+          error_message?: string | null
+        },
+      )
+      break
+    case 'token_delta':
+      handlers.onTokenDelta?.(
+        parsed as {
+          run_id: string
+          node_id: string
+          delta: string
+        },
+      )
+      break
+    case 'node_verified':
+      handlers.onNodeVerified?.(
+        parsed as {
+          run_id: string
+          node_id: string
+          status: NodeStatus
+          verified_output: string
+          verification_report: VerificationReport
+          retries_used: number
+          latency_ms: number
+        },
+      )
+      break
+    case 'handoff_interrupt':
+      handlers.onHandoffInterrupt?.(parsed as HandoffPacket)
+      break
+    case 'handoff_validating':
+      handlers.onHandoffValidating?.(
+        parsed as {
+          run_id: string
+          node_id: string
+          interrupt_id: string
+        },
+      )
+      break
+    case 'handoff_validation_warning':
+      handlers.onHandoffValidationWarning?.(
+        parsed as {
+          run_id: string
+          node_id: string
+          interrupt_id: string
+          message: string
+          verification_report: VerificationReport
+        },
+      )
+      break
+    case 'run_finished':
+      handlers.onRunFinished?.(parsed as WorkflowRunState)
+      break
+    case 'run_error':
+      handlers.onRunError?.(
+        parsed as {
+          run_id?: string
+          node_id?: string
+          error_type: string
+          message: string
+        },
+      )
+      break
+    default:
+      break
+  }
+}
 
 export async function fetchHealth(): Promise<HealthResponse> {
   const res = await fetch('/api/v1/health')
@@ -40,16 +190,60 @@ export async function postMode2Plan(
     signal,
   })
   if (!res.ok) {
-    let detail = `HTTP ${res.status}`
-    try {
-      const errBody = (await res.json()) as { detail?: string }
-      if (errBody.detail) detail = errBody.detail
-    } catch {
-      // Keep status fallback.
-    }
-    throw new Error(detail)
+    throw new Error(await extractErrorDetail(res))
   }
   return res.json() as Promise<Mode2PlanResponse>
+}
+
+export async function getWorkflowRun(
+  runId: string,
+  signal?: AbortSignal,
+): Promise<WorkflowRunState> {
+  const res = await fetch(`/api/v1/mode2/runs/${encodeURIComponent(runId)}`, {
+    signal,
+  })
+  if (!res.ok) {
+    throw new Error(await extractErrorDetail(res))
+  }
+  return res.json() as Promise<WorkflowRunState>
+}
+
+export async function streamWorkflowRun(
+  runId: string,
+  body: { replay_mode?: boolean },
+  handlers: Mode2SSEHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch(`/api/v1/mode2/runs/${encodeURIComponent(runId)}/stream`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  })
+  await consumeSSEStream(res, (eventName, parsed) => {
+    dispatchMode2Event(eventName, parsed, handlers)
+  })
+}
+
+export async function resumeWorkflowNode(
+  runId: string,
+  nodeId: string,
+  body: Mode2ResumeRequest,
+  handlers: Mode2SSEHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch(
+    `/api/v1/mode2/runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/resume`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    },
+  )
+  await consumeSSEStream(res, (eventName, parsed) => {
+    dispatchMode2Event(eventName, parsed, handlers)
+  })
 }
 
 export async function streamMode1Mediate(
@@ -63,27 +257,7 @@ export async function streamMode1Mediate(
     body: JSON.stringify(body),
     signal,
   })
-  if (!res.ok || !res.body) {
-    throw new Error(`Stream request failed: HTTP ${res.status}`)
-  }
-
-  const reader = res.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-
-  const dispatch = (rawEvent: string) => {
-    let eventName = 'message'
-    const dataLines: string[] = []
-    for (const line of rawEvent.split(/\r?\n/)) {
-      if (line.startsWith('event:')) {
-        eventName = line.slice(6).trim()
-      } else if (line.startsWith('data:')) {
-        dataLines.push(line.slice(5).trim())
-      }
-    }
-    if (dataLines.length === 0) return
-    const parsed = JSON.parse(dataLines.join('\n')) as unknown
-
+  await consumeSSEStream(res, (eventName, parsed) => {
     switch (eventName) {
       case 'run_started':
         handlers.onRunStarted?.(
@@ -112,20 +286,5 @@ export async function streamMode1Mediate(
       default:
         break
     }
-  }
-
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const parts = buffer.split(/\r?\n\r?\n/)
-    buffer = parts.pop() ?? ''
-    for (const part of parts) {
-      if (part.trim()) dispatch(part)
-    }
-  }
-
-  if (buffer.trim()) {
-    dispatch(buffer)
-  }
+  })
 }

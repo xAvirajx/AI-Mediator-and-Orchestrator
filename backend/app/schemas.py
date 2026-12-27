@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any, Literal
+from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class IntentSpec(BaseModel):
@@ -118,6 +120,26 @@ class DiscoveredToolSource(BaseModel):
     snippet: str = Field(default="", max_length=600)
     provider: Literal["exa", "tavily", "ddgs", "registry"]
     http_status: int = Field(default=200, ge=100, le=599)
+    execution_mode: Literal["guided_handoff"] = "guided_handoff"
+    discovery_confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+
+
+class MCPServerConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    server_id: str = Field(..., pattern=r"^[a-z0-9_-]{2,48}$")
+    transport: Literal["streamable-http", "sse"] = "streamable-http"
+    url: str = Field(..., min_length=8, max_length=500)
+    include_instructions: Literal[False] = False
+    enabled: bool = False
+
+    @field_validator("url")
+    @classmethod
+    def _validate_http_url(cls, value: str) -> str:
+        parsed = urlparse(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError(f"MCP server URL must be HTTP/HTTPS: {value}")
+        return value
 
 
 class DAGNode(BaseModel):
@@ -135,6 +157,8 @@ class DAGNode(BaseModel):
     expected_output_format: Literal[
         "markdown", "json", "python_code", "plain_text", "artifact_url_or_text"
     ] = "markdown"
+    verification_criteria: str | None = Field(default=None, max_length=500)
+    input_contract: str | None = Field(default=None, max_length=400)
 
 
 class DAGEdge(BaseModel):
@@ -156,3 +180,89 @@ class DAGPlan(BaseModel):
     discovered_tools: list[DiscoveredToolSource] = Field(default_factory=list)
     served_from_replay: bool = False
     planner_model: str | None = None
+
+
+class HandoffPacket(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    interrupt_id: str = Field(..., min_length=3, max_length=80)
+    run_id: str = Field(..., min_length=3, max_length=80)
+    node_id: str = Field(..., pattern=r"^[a-z0-9_-]{2,32}$")
+    tool_name: str = Field(..., min_length=2, max_length=100)
+    tool_selection_rationale: str = Field(..., min_length=5, max_length=500)
+    external_url: str | None = Field(default=None, max_length=500)
+    step_instructions: list[str] = Field(..., min_length=1, max_length=6)
+    copy_ready_verified_prompt: str = Field(..., min_length=10, max_length=4000)
+    expected_return_format: str = Field(..., min_length=2, max_length=64)
+    expected_return_schema: dict[str, Any] = Field(
+        default_factory=lambda: {
+            "type": "object",
+            "properties": {
+                "content": {"type": "string", "minLength": 1},
+                "force_accept": {"type": "boolean", "default": False},
+            },
+            "required": ["content"],
+        }
+    )
+    prompt_verification_score: float = Field(..., ge=0.0, le=1.0)
+
+    @field_validator("external_url")
+    @classmethod
+    def _validate_external_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parsed = urlparse(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError(f"Handoff external_url must be HTTP/HTTPS: {value}")
+        return value
+
+
+NodeStatus = Literal[
+    "PENDING",
+    "RUNNING",
+    "VERIFYING",
+    "FIXING",
+    "AWAITING_HANDOFF",
+    "COMPLETED",
+    "FAILED",
+    "SKIPPED",
+]
+
+WorkflowRunStatus = Literal[
+    "PENDING",
+    "RUNNING",
+    "AWAITING_HANDOFF",
+    "COMPLETED",
+    "FAILED",
+]
+
+
+class NodeExecutionState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    node_id: str
+    status: NodeStatus = "PENDING"
+    raw_output: str | None = None
+    verified_output: str | None = None
+    verification_report: VerificationReport | None = None
+    handoff_packet: HandoffPacket | None = None
+    user_handoff_input: str | None = None
+    retries_used: int = Field(default=0, ge=0)
+    latency_ms: int = Field(default=0, ge=0)
+    error_message: str | None = None
+
+
+class WorkflowRunState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    user_goal: str
+    status: WorkflowRunStatus = "PENDING"
+    selected_executor_model: str
+    graph: DAGPlan
+    node_states: dict[str, NodeExecutionState]
+    active_handoff: HandoffPacket | None = None
+    final_output: str | None = None
+    served_from_replay: bool = False
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

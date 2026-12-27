@@ -258,7 +258,12 @@ def is_provider_configured(provider: str, settings: Settings | None = None) -> b
     return False
 
 
-def create_model(model_id: str, settings: Settings | None = None) -> Model:
+def create_model(
+    model_id: str,
+    settings: Settings | None = None,
+    *,
+    model_settings: ModelSettings | None = None,
+) -> Model:
     validate_model_id(model_id)
     cfg = settings or get_settings()
     provider_name, model_slug = model_id.split(":", 1)
@@ -269,6 +274,7 @@ def create_model(model_id: str, settings: Settings | None = None) -> Model:
         return OpenAIChatModel(
             model_slug,
             provider=OpenAIProvider(base_url=cfg.nim_base_url, api_key=cfg.nvidia_api_key),
+            settings=model_settings,
         )
     if provider_name == "groq":
         return GroqModel(model_slug, provider=GroqProvider(api_key=cfg.groq_api_key))
@@ -276,11 +282,13 @@ def create_model(model_id: str, settings: Settings | None = None) -> Model:
         return OpenAIChatModel(
             model_slug,
             provider=OpenRouterProvider(api_key=cfg.openrouter_api_key),
+            settings=model_settings,
         )
     if provider_name == "ollama":
         return OpenAIChatModel(
             model_slug,
             provider=OllamaProvider(base_url=cfg.ollama_base_url),
+            settings=model_settings,
         )
     raise ValueError(f"Unsupported provider prefix: {provider_name}")
 

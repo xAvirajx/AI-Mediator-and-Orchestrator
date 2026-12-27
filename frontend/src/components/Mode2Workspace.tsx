@@ -9,14 +9,24 @@ import {
   type OnNodesChange,
 } from '@xyflow/react'
 import dagre from '@dagrejs/dagre'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { fetchToolsRegistry, postMode2Plan } from '../api/sseClient'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  fetchToolsRegistry,
+  getWorkflowRun,
+  postMode2Plan,
+  resumeWorkflowNode,
+  streamWorkflowRun,
+} from '../api/sseClient'
 import type {
   DAGNodeSpec,
   DAGPlan,
+  HandoffPacket,
+  NodeExecutionState,
   ToolRegistryEntry,
+  WorkflowRunState,
 } from '../types/contracts'
 import { DAGNodeCard, type DAGCardNode } from './DAGNodeCard'
+import { HandoffDrawer } from './HandoffDrawer'
 
 // React Flow v13 rule: memoize nodeTypes at module scope.
 const nodeTypes = {
@@ -25,13 +35,31 @@ const nodeTypes = {
 
 const NODE_WIDTH = 248
 const NODE_HEIGHT = 112
+const ACTIVE_RUN_STORAGE_KEY = 'mediator_active_mode2_run_id'
 
 const PRESET_MVP_GOAL =
   'Plan a $0/mo MVP deployment stack comparing AWS Amplify Basic vs. Vercel + Supabase with Postgres, auth, and hard cost caps.'
 
+function persistActiveRunId(runId: string | null): void {
+  try {
+    const url = new URL(window.location.href)
+    if (runId) {
+      url.searchParams.set('run_id', runId)
+      window.localStorage.setItem(ACTIVE_RUN_STORAGE_KEY, runId)
+    } else {
+      url.searchParams.delete('run_id')
+      window.localStorage.removeItem(ACTIVE_RUN_STORAGE_KEY)
+    }
+    window.history.replaceState({}, '', url.toString())
+  } catch {
+    // Ignore storage/history failures in restricted browser contexts.
+  }
+}
+
 function layoutPlanWithDagre(
   plan: DAGPlan,
   selectedNodeId: string | null,
+  nodeStates: Record<string, NodeExecutionState>,
 ): { nodes: DAGCardNode[]; edges: Edge[] } {
   const g = new dagre.graphlib.Graph()
   g.setDefaultEdgeLabel(() => ({}))
@@ -67,6 +95,7 @@ function layoutPlanWithDagre(
   const nodeById = new Map(plan.nodes.map((n) => [n.node_id, n]))
   const nodes: DAGCardNode[] = plan.nodes.map((spec) => {
     const pos = g.node(spec.node_id)
+    const ns = nodeStates[spec.node_id]
     return {
       id: spec.node_id,
       type: 'dagNode',
@@ -77,6 +106,8 @@ function layoutPlanWithDagre(
       data: {
         spec,
         isSelected: spec.node_id === selectedNodeId,
+        status: ns?.status,
+        latencyMs: ns?.latency_ms,
       },
       draggable: false,
       selectable: true,
@@ -108,27 +139,66 @@ function layoutPlanWithDagre(
 interface Mode2WorkspaceProps {
   selectedModel: string
   replayMode: boolean
+  initialGoal?: { text: string; nonce: number } | null
+  initialRunId?: string | null
+  onRunIdChange?: (runId: string | null) => void
 }
 
-export function Mode2Workspace({ selectedModel, replayMode }: Mode2WorkspaceProps) {
-  const [goal, setGoal] = useState(PRESET_MVP_GOAL)
+export function Mode2Workspace({
+  selectedModel,
+  replayMode,
+  initialGoal,
+  initialRunId,
+  onRunIdChange,
+}: Mode2WorkspaceProps) {
+  const [goal, setGoal] = useState(initialGoal?.text || PRESET_MVP_GOAL)
   const [allowDiscovery, setAllowDiscovery] = useState(true)
   const [loading, setLoading] = useState(false)
+  const [executing, setExecuting] = useState(false)
+  const [validatingHandoff, setValidatingHandoff] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [plan, setPlan] = useState<DAGPlan | null>(null)
+  const [handoffWarning, setHandoffWarning] = useState<string | null>(null)
+  const [runState, setRunState] = useState<WorkflowRunState | null>(null)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [nodes, setNodes] = useState<DAGCardNode[]>([])
   const [edges, setEdges] = useState<Edge[]>([])
+  const [streamedBuffers, setStreamedBuffers] = useState<Record<string, string>>({})
   const [copiedPrompt, setCopiedPrompt] = useState(false)
+  const [drawerDismissed, setDrawerDismissed] = useState(false)
   const [registryTools, setRegistryTools] = useState<ToolRegistryEntry[]>([])
   const [showRegistry, setShowRegistry] = useState(false)
+
+  const plan = runState?.graph ?? null
+  const activeHandoff: HandoffPacket | null = runState?.active_handoff ?? null
+  const nodeStatesRef = useRef<Record<string, NodeExecutionState>>({})
+  const selectedNodeIdRef = useRef<string | null>(null)
+  const laidOutRunIdRef = useRef<string | null>(null)
+  const hydratedRunIdRef = useRef<string | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
+
+  nodeStatesRef.current = runState?.node_states ?? {}
+  selectedNodeIdRef.current = selectedNodeId
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (initialGoal?.text) {
+      setGoal(initialGoal.text)
+    }
+  }, [initialGoal?.nonce, initialGoal?.text])
 
   useEffect(() => {
     let active = true
     void (async () => {
       try {
         const res = await fetchToolsRegistry()
-        if (active) setRegistryTools(res.tools)
+        if (active) {
+          setRegistryTools([...res.local_executable, ...res.external_closed])
+        }
       } catch {
         // Registry panel stays empty until backend is reachable.
       }
@@ -138,16 +208,79 @@ export function Mode2Workspace({ selectedModel, replayMode }: Mode2WorkspaceProp
     }
   }, [])
 
+  // Hydrate exact WorkflowRunState once per initialRunId on reload.
   useEffect(() => {
-    if (!plan) {
+    if (!initialRunId || hydratedRunIdRef.current === initialRunId) return
+    hydratedRunIdRef.current = initialRunId
+    let active = true
+    void (async () => {
+      try {
+        const hydrated = await getWorkflowRun(initialRunId)
+        if (!active) return
+        setRunState(hydrated)
+        setGoal(hydrated.user_goal)
+        setSelectedNodeId(
+          hydrated.active_handoff?.node_id ?? hydrated.graph.nodes[0]?.node_id ?? null,
+        )
+        setDrawerDismissed(false)
+        persistActiveRunId(hydrated.run_id)
+      } catch {
+        if (active) {
+          persistActiveRunId(null)
+          onRunIdChange?.(null)
+        }
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [initialRunId, onRunIdChange])
+
+  // Run Dagre layout ONCE per workflow run/plan identity — never on SSE status ticks.
+  useEffect(() => {
+    if (!runState || !plan) {
+      laidOutRunIdRef.current = null
       setNodes([])
       setEdges([])
       return
     }
-    const laidOut = layoutPlanWithDagre(plan, selectedNodeId)
+    if (laidOutRunIdRef.current === runState.run_id) return
+    laidOutRunIdRef.current = runState.run_id
+    const laidOut = layoutPlanWithDagre(
+      plan,
+      selectedNodeIdRef.current,
+      nodeStatesRef.current,
+    )
     setNodes(laidOut.nodes)
     setEdges(laidOut.edges)
-  }, [plan, selectedNodeId])
+  }, [runState, plan])
+
+  // Patch live node statuses, latency, and selection without re-running Dagre layout.
+  useEffect(() => {
+    if (!runState) return
+    setNodes((current) =>
+      current.map((n) => {
+        const ns = runState.node_states[n.id]
+        const nextSelected = n.id === selectedNodeId
+        if (
+          n.data.isSelected === nextSelected &&
+          n.data.status === ns?.status &&
+          n.data.latencyMs === ns?.latency_ms
+        ) {
+          return n
+        }
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            isSelected: nextSelected,
+            status: ns?.status,
+            latencyMs: ns?.latency_ms,
+          },
+        }
+      }),
+    )
+  }, [runState?.node_states, runState, selectedNodeId])
 
   const onNodesChange: OnNodesChange<DAGCardNode> = useCallback((changes) => {
     setNodes((current) => changes.applyTo(current))
@@ -162,12 +295,183 @@ export function Mode2Workspace({ selectedModel, replayMode }: Mode2WorkspaceProp
     return plan.nodes.find((n) => n.node_id === selectedNodeId) ?? null
   }, [plan, selectedNodeId])
 
+  const selectedNodeState: NodeExecutionState | null = useMemo(() => {
+    if (!runState || !selectedNodeId) return null
+    return runState.node_states[selectedNodeId] ?? null
+  }, [runState, selectedNodeId])
+
+  const buildSSEHandlers = () => ({
+    onRunStarted: (data: { run_id: string; status: string; served_from_replay: boolean }) => {
+      setRunState((prev) =>
+        prev && prev.run_id === data.run_id
+          ? { ...prev, status: 'RUNNING', served_from_replay: data.served_from_replay }
+          : prev,
+      )
+    },
+    onNodeStatus: (data: {
+      run_id: string
+      node_id: string
+      status: NodeExecutionState['status']
+      retries_used?: number
+      latency_ms?: number
+      error_message?: string | null
+    }) => {
+      setRunState((prev) => {
+        if (!prev || prev.run_id !== data.run_id) return prev
+        const existing = prev.node_states[data.node_id] ?? {
+          node_id: data.node_id,
+          status: 'PENDING' as const,
+          raw_output: null,
+          verified_output: null,
+          verification_report: null,
+          handoff_packet: null,
+          user_handoff_input: null,
+          retries_used: 0,
+          latency_ms: 0,
+          error_message: null,
+        }
+        return {
+          ...prev,
+          node_states: {
+            ...prev.node_states,
+            [data.node_id]: {
+              ...existing,
+              status: data.status,
+              retries_used: data.retries_used ?? existing.retries_used,
+              latency_ms: data.latency_ms ?? existing.latency_ms,
+              error_message:
+                data.error_message !== undefined ? data.error_message : existing.error_message,
+            },
+          },
+        }
+      })
+      if (data.status === 'RUNNING' || data.status === 'AWAITING_HANDOFF') {
+        setSelectedNodeId(data.node_id)
+      }
+    },
+    onTokenDelta: (data: { run_id: string; node_id: string; delta: string }) => {
+      setStreamedBuffers((prev) => ({
+        ...prev,
+        [data.node_id]: (prev[data.node_id] ?? '') + data.delta,
+      }))
+    },
+    onNodeVerified: (data: {
+      run_id: string
+      node_id: string
+      status: NodeExecutionState['status']
+      verified_output: string
+      verification_report: NonNullable<NodeExecutionState['verification_report']>
+      retries_used: number
+      latency_ms: number
+    }) => {
+      setHandoffWarning(null)
+      setRunState((prev) => {
+        if (!prev || prev.run_id !== data.run_id) return prev
+        const existing = prev.node_states[data.node_id]
+        return {
+          ...prev,
+          active_handoff:
+            prev.active_handoff?.node_id === data.node_id ? null : prev.active_handoff,
+          node_states: {
+            ...prev.node_states,
+            [data.node_id]: {
+              node_id: data.node_id,
+              status: data.status,
+              raw_output: existing?.raw_output ?? data.verified_output,
+              verified_output: data.verified_output,
+              verification_report: data.verification_report,
+              handoff_packet: existing?.handoff_packet ?? null,
+              user_handoff_input: existing?.user_handoff_input ?? null,
+              retries_used: data.retries_used,
+              latency_ms: data.latency_ms,
+              error_message: null,
+            },
+          },
+        }
+      })
+    },
+    onHandoffInterrupt: (packet: HandoffPacket) => {
+      setHandoffWarning(null)
+      setDrawerDismissed(false)
+      setSelectedNodeId(packet.node_id)
+      setRunState((prev) => {
+        if (!prev || prev.run_id !== packet.run_id) return prev
+        const existing = prev.node_states[packet.node_id]
+        return {
+          ...prev,
+          status: 'AWAITING_HANDOFF',
+          active_handoff: packet,
+          node_states: {
+            ...prev.node_states,
+            [packet.node_id]: {
+              node_id: packet.node_id,
+              status: 'AWAITING_HANDOFF',
+              raw_output: existing?.raw_output ?? null,
+              verified_output: existing?.verified_output ?? null,
+              verification_report: existing?.verification_report ?? null,
+              handoff_packet: packet,
+              user_handoff_input: existing?.user_handoff_input ?? null,
+              retries_used: existing?.retries_used ?? 0,
+              latency_ms: existing?.latency_ms ?? 0,
+              error_message: null,
+            },
+          },
+        }
+      })
+    },
+    onHandoffValidating: () => {
+      setValidatingHandoff(true)
+      setHandoffWarning(null)
+    },
+    onHandoffValidationWarning: (data: {
+      run_id: string
+      node_id: string
+      interrupt_id: string
+      message: string
+      verification_report: NonNullable<NodeExecutionState['verification_report']>
+    }) => {
+      setHandoffWarning(data.message)
+      setRunState((prev) => {
+        if (!prev || prev.run_id !== data.run_id) return prev
+        const existing = prev.node_states[data.node_id]
+        if (!existing) return prev
+        return {
+          ...prev,
+          status: 'AWAITING_HANDOFF',
+          node_states: {
+            ...prev.node_states,
+            [data.node_id]: {
+              ...existing,
+              status: 'AWAITING_HANDOFF',
+              verification_report: data.verification_report,
+            },
+          },
+        }
+      })
+    },
+    onRunFinished: (finalState: WorkflowRunState) => {
+      setHandoffWarning(null)
+      setRunState(finalState)
+      persistActiveRunId(finalState.run_id)
+    },
+    onRunError: (err: { error_type: string; message: string; node_id?: string }) => {
+      setError(`${err.error_type}: ${err.message}`)
+      if (err.error_type !== 'InterruptConflict' && err.error_type !== 'NotFound') {
+        setRunState((prev) => (prev ? { ...prev, status: 'FAILED' } : prev))
+      }
+    },
+  })
+
   const handlePlan = async () => {
     const trimmed = goal.trim()
     if (!trimmed || loading) return
+    abortRef.current?.abort()
     setLoading(true)
     setError(null)
+    setHandoffWarning(null)
     setCopiedPrompt(false)
+    setStreamedBuffers({})
+    setDrawerDismissed(false)
 
     try {
       const response = await postMode2Plan({
@@ -176,12 +480,70 @@ export function Mode2Workspace({ selectedModel, replayMode }: Mode2WorkspaceProp
         allow_web_discovery: allowDiscovery,
         replay_mode: replayMode,
       })
-      setPlan(response.plan)
-      setSelectedNodeId(response.plan.nodes[0]?.node_id ?? null)
+      hydratedRunIdRef.current = response.run_id
+      setRunState(response.state)
+      setSelectedNodeId(response.state.graph.nodes[0]?.node_id ?? null)
+      persistActiveRunId(response.run_id)
+      onRunIdChange?.(response.run_id)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to build Mode 2 DAG plan.')
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleExecute = async () => {
+    if (!runState || executing) return
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+
+    setExecuting(true)
+    setError(null)
+    setHandoffWarning(null)
+    setStreamedBuffers({})
+    try {
+      await streamWorkflowRun(
+        runState.run_id,
+        { replay_mode: replayMode || runState.served_from_replay },
+        buildSSEHandlers(),
+        controller.signal,
+      )
+    } catch (err) {
+      if ((err as { name?: string }).name === 'AbortError') return
+      setError(err instanceof Error ? err.message : 'Workflow execution stream failed.')
+    } finally {
+      setExecuting(false)
+    }
+  }
+
+  const handleResume = async (content: string, forceAccept: boolean) => {
+    if (!runState || !activeHandoff || validatingHandoff) return
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+
+    setValidatingHandoff(true)
+    setError(null)
+    setHandoffWarning(null)
+    try {
+      await resumeWorkflowNode(
+        runState.run_id,
+        activeHandoff.node_id,
+        {
+          interrupt_id: activeHandoff.interrupt_id,
+          content,
+          force_accept: forceAccept,
+          replay_mode: replayMode || runState.served_from_replay,
+        },
+        buildSSEHandlers(),
+        controller.signal,
+      )
+    } catch (err) {
+      if ((err as { name?: string }).name === 'AbortError') return
+      setError(err instanceof Error ? err.message : 'Handoff resume stream failed.')
+    } finally {
+      setValidatingHandoff(false)
     }
   }
 
@@ -198,6 +560,10 @@ export function Mode2Workspace({ selectedModel, replayMode }: Mode2WorkspaceProp
   const autoCount = plan?.nodes.filter((n) => n.execution_mode === 'auto_exec').length ?? 0
   const handoffCount =
     plan?.nodes.filter((n) => n.execution_mode === 'guided_handoff').length ?? 0
+  const selectedOutput =
+    selectedNodeState?.verified_output ??
+    (selectedNode ? streamedBuffers[selectedNode.node_id] : '') ??
+    ''
 
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 px-4 py-5 sm:px-6">
@@ -211,8 +577,13 @@ export function Mode2Workspace({ selectedModel, replayMode }: Mode2WorkspaceProp
               Mode 2 Orchestration Goal
             </label>
             <span className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 font-mono text-[10px] text-[#9AA4B2]">
-              2–6 NODE DAG · READ-ONLY
+              2–6 NODE DAG · HYBRID HITL
             </span>
+            {runState && (
+              <span className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 font-mono text-[10px] text-[#9AA4B2]">
+                {runState.run_id} · {runState.status}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -259,25 +630,39 @@ export function Mode2Workspace({ selectedModel, replayMode }: Mode2WorkspaceProp
             <span>Live web discovery (Exa → Tavily → ddgs + HTTP 200 gate)</span>
           </label>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <span className="hidden font-mono text-[10px] text-[#667085] sm:inline">
               Ctrl/Cmd + Enter
             </span>
             <button
               type="button"
               onClick={() => void handlePlan()}
-              disabled={loading || !goal.trim()}
+              disabled={loading || executing || !goal.trim()}
+              className="inline-flex items-center gap-1.5 rounded border border-[#262F3D] bg-[#1B212B] px-3 py-1.5 text-xs font-semibold text-[#F3F5F8] transition-colors duration-150 hover:border-[#10B981]/60 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {loading ? 'Planning DAG...' : 'Plan DAG'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExecute()}
+              disabled={
+                !runState ||
+                executing ||
+                loading ||
+                runState.status === 'COMPLETED' ||
+                runState.status === 'FAILED'
+              }
               className="inline-flex items-center gap-1.5 rounded bg-[#10B981] px-3.5 py-1.5 text-xs font-semibold text-[#0B0D10] transition-colors duration-150 hover:bg-[#0EA571] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <svg
-                className={`h-3.5 w-3.5 translate-x-[1px] ${loading ? 'animate-pulse' : ''}`}
+                className={`h-3.5 w-3.5 translate-x-[1px] ${executing ? 'animate-pulse' : ''}`}
                 viewBox="0 0 24 24"
                 fill="currentColor"
                 aria-hidden="true"
               >
                 <path d="M8 5v14l11-7z" />
               </svg>
-              {loading ? 'Planning DAG...' : 'Plan DAG'}
+              {executing ? 'Executing...' : 'Execute Workflow'}
             </button>
           </div>
         </div>
@@ -288,6 +673,27 @@ export function Mode2Workspace({ selectedModel, replayMode }: Mode2WorkspaceProp
           </div>
         )}
       </section>
+
+      {activeHandoff && !drawerDismissed && (
+        <HandoffDrawer
+          key={activeHandoff.interrupt_id}
+          handoff={activeHandoff}
+          validating={validatingHandoff}
+          warningMessage={handoffWarning}
+          onClose={() => setDrawerDismissed(true)}
+          onResume={handleResume}
+        />
+      )}
+
+      {activeHandoff && drawerDismissed && (
+        <button
+          type="button"
+          onClick={() => setDrawerDismissed(false)}
+          className="rounded-lg border border-[#F59E0B]/60 bg-[#F59E0B]/10 px-4 py-2 text-left font-mono text-xs text-[#F59E0B] transition-colors duration-150 hover:bg-[#F59E0B]/20"
+        >
+          Paused at {activeHandoff.node_id} ({activeHandoff.tool_name}) — Click to reopen Handoff Drawer
+        </button>
+      )}
 
       {showRegistry && (
         <section className="rounded-lg border border-[#262F3D] bg-[#12161C] p-4">
@@ -340,7 +746,7 @@ export function Mode2Workspace({ selectedModel, replayMode }: Mode2WorkspaceProp
       )}
 
       {plan ? (
-        <section className="grid gap-4 lg:grid-cols-[1fr_340px]">
+        <section className="grid gap-4 lg:grid-cols-[1fr_360px]">
           <div className="flex flex-col overflow-hidden rounded-lg border border-[#262F3D] bg-[#12161C]">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#262F3D] px-4 py-2.5">
               <div className="min-w-0">
@@ -348,7 +754,7 @@ export function Mode2Workspace({ selectedModel, replayMode }: Mode2WorkspaceProp
                   <h2 className="truncate text-sm font-semibold text-[#F3F5F8]">
                     {plan.workflow_title}
                   </h2>
-                  {plan.served_from_replay && (
+                  {(runState?.served_from_replay || plan.served_from_replay) && (
                     <span className="rounded border border-[#F59E0B]/50 bg-[#F59E0B]/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#F59E0B]">
                       REPLAY MODE
                     </span>
@@ -406,28 +812,26 @@ export function Mode2Workspace({ selectedModel, replayMode }: Mode2WorkspaceProp
                   </div>
                   <span
                     className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
-                      selectedNode.execution_mode === 'auto_exec'
-                        ? 'border-[#10B981]/40 bg-[#10B981]/10 text-[#10B981]'
-                        : 'border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#F59E0B]'
+                      selectedNodeState?.status === 'FAILED'
+                        ? 'border-[#EF4444]/50 bg-[#EF4444]/15 text-[#EF4444]'
+                        : selectedNodeState?.status === 'AWAITING_HANDOFF'
+                          ? 'border-[#F59E0B]/50 bg-[#F59E0B]/15 text-[#F59E0B]'
+                          : selectedNode.execution_mode === 'auto_exec'
+                            ? 'border-[#10B981]/40 bg-[#10B981]/10 text-[#10B981]'
+                            : 'border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#F59E0B]'
                     }`}
                   >
-                    {selectedNode.execution_mode}
+                    {selectedNodeState?.status ?? selectedNode.execution_mode}
                   </span>
                 </div>
 
-                <div className="mt-3 space-y-3 text-xs">
+                <div className="mt-3 space-y-3 overflow-y-auto text-xs">
                   <div>
                     <div className="font-mono text-[10px] uppercase tracking-wider text-[#667085]">
-                      Tool
+                      Tool &amp; Rationale
                     </div>
                     <div className="mt-0.5 font-medium text-[#F3F5F8]">
                       {selectedNode.tool_name}
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="font-mono text-[10px] uppercase tracking-wider text-[#667085]">
-                      Selection Rationale
                     </div>
                     <p className="mt-0.5 leading-relaxed text-[#9AA4B2]">
                       {selectedNode.rationale}
@@ -454,29 +858,68 @@ export function Mode2Workspace({ selectedModel, replayMode }: Mode2WorkspaceProp
                     )}
                   </div>
 
-                  <div>
-                    <div className="font-mono text-[10px] uppercase tracking-wider text-[#667085]">
-                      Dependencies
-                    </div>
-                    {selectedNode.dependencies.length > 0 ? (
-                      <div className="mt-1 flex flex-wrap gap-1.5">
-                        {selectedNode.dependencies.map((dep) => (
-                          <button
-                            key={dep}
-                            type="button"
-                            onClick={() => setSelectedNodeId(dep)}
-                            className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 font-mono text-[10px] text-[#9AA4B2] hover:border-[#10B981] hover:text-[#F3F5F8]"
-                          >
-                            {dep}
-                          </button>
-                        ))}
+                  {selectedNodeState?.verification_report && (
+                    <div className="rounded border border-[#262F3D] bg-[#0B0D10] p-2.5">
+                      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+                        <span className="uppercase tracking-wider text-[#9AA4B2]">
+                          Inter-Step Verification
+                        </span>
+                        <span
+                          className={`rounded border px-1.5 py-0.5 font-semibold ${
+                            selectedNodeState.verification_report.passed
+                              ? 'border-[#10B981]/50 bg-[#10B981]/15 text-[#10B981]'
+                              : 'border-[#EF4444]/50 bg-[#EF4444]/15 text-[#EF4444]'
+                          }`}
+                        >
+                          {selectedNodeState.verification_report.passed ? 'PASS' : 'FAIL'} ·{' '}
+                          {Math.round(selectedNodeState.verification_report.overall_score * 100)}%
+                        </span>
                       </div>
-                    ) : (
-                      <span className="mt-0.5 block font-mono text-[11px] text-[#667085]">
-                        root node (no upstream dependencies)
-                      </span>
-                    )}
-                  </div>
+                      <div className="font-mono text-[10px] text-[#667085]">
+                        verifier: {selectedNodeState.verification_report.verifier_family} · det:{' '}
+                        {selectedNodeState.verification_report.deterministic_passed ? 'pass' : 'fail'}{' '}
+                        · retries: {selectedNodeState.retries_used}
+                      </div>
+                      {selectedNodeState.verification_report.issues.length > 0 && (
+                        <ul className="mt-2 space-y-1">
+                          {selectedNodeState.verification_report.issues.map((iss) => (
+                            <li
+                              key={iss.issue_id}
+                              className="rounded border border-[#262F3D] bg-[#12161C] p-1.5 text-[11px] text-[#F3F5F8]"
+                            >
+                              <span
+                                className={`mr-1.5 font-mono text-[10px] ${
+                                  iss.severity === 'blocking'
+                                    ? 'text-[#EF4444]'
+                                    : 'text-[#F59E0B]'
+                                }`}
+                              >
+                                [{iss.severity}]
+                              </span>
+                              {iss.explanation}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+
+                  {selectedNodeState?.error_message && (
+                    <div className="rounded border border-[#EF4444]/50 bg-[#EF4444]/10 p-2 font-mono text-[11px] text-[#EF4444]">
+                      {selectedNodeState.error_message}
+                    </div>
+                  )}
+
+                  {selectedOutput && (
+                    <div>
+                      <div className="mb-1 font-mono text-[10px] uppercase tracking-wider text-[#667085]">
+                        Node Output
+                      </div>
+                      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-[#262F3D] bg-[#0B0D10] p-2.5 font-mono text-[11px] leading-relaxed text-[#F3F5F8]">
+                        {selectedOutput}
+                      </pre>
+                    </div>
+                  )}
 
                   <div>
                     <div className="mb-1 flex items-center justify-between">
@@ -493,7 +936,7 @@ export function Mode2Workspace({ selectedModel, replayMode }: Mode2WorkspaceProp
                         {copiedPrompt ? 'Copied' : 'Copy'}
                       </button>
                     </div>
-                    <pre className="max-h-44 overflow-auto whitespace-pre-wrap rounded border border-[#262F3D] bg-[#0B0D10] p-2.5 font-mono text-[11px] leading-relaxed text-[#F3F5F8]">
+                    <pre className="max-h-36 overflow-auto whitespace-pre-wrap rounded border border-[#262F3D] bg-[#0B0D10] p-2.5 font-mono text-[11px] leading-relaxed text-[#F3F5F8]">
                       {selectedNode.outbound_prompt_preview}
                     </pre>
                   </div>
@@ -501,7 +944,7 @@ export function Mode2Workspace({ selectedModel, replayMode }: Mode2WorkspaceProp
               </>
             ) : (
               <div className="flex h-full items-center justify-center text-center text-xs text-[#667085]">
-                Click any DAG node to inspect tool provenance and prompt preview.
+                Click any DAG node to inspect tool provenance, verification report, and output.
               </div>
             )}
           </aside>

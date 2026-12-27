@@ -9,6 +9,7 @@ from pydantic_ai.exceptions import (
     OutputTokenLimitExceeded,
 )
 from pydantic_ai.models import Model
+from pydantic_ai.settings import ModelSettings
 
 from backend.app.config import Settings, get_settings
 from backend.app.router.providers import (
@@ -73,6 +74,15 @@ def get_fixer_chain(preferred_model: str | None = None) -> list[str]:
     return get_executor_chain(preferred_model)
 
 
+def get_planner_chain() -> list[str]:
+    return [
+        "nim:nvidia/nemotron-3-ultra-550b-a55b",
+        "google:gemini-4-hydrogen",
+        "openrouter:z-ai/glm-5.3:free",
+        "ollama:gemma4:12b",
+    ]
+
+
 def build_fallback_capability(*fallback_models: Model | str) -> ModelFallback:
     return ModelFallback(
         *fallback_models,
@@ -87,6 +97,8 @@ def build_fallback_capability(*fallback_models: Model | str) -> ModelFallback:
 def build_configured_chain_models(
     model_ids: list[str],
     settings: Settings | None = None,
+    *,
+    per_model_settings: dict[str, ModelSettings] | None = None,
 ) -> tuple[str, Model, list[Model]]:
     cfg = settings or get_settings()
     configured_ids = [
@@ -96,7 +108,11 @@ def build_configured_chain_models(
         raise RuntimeError(
             "No live LLM providers configured. Configure an API key in .env or enable Replay Mode."
         )
+    overrides = per_model_settings or {}
     primary_id = configured_ids[0]
-    primary_model = create_model(primary_id, cfg)
-    fallback_models = [create_model(mid, cfg) for mid in configured_ids[1:]]
+    primary_model = create_model(primary_id, cfg, model_settings=overrides.get(primary_id))
+    fallback_models = [
+        create_model(mid, cfg, model_settings=overrides.get(mid))
+        for mid in configured_ids[1:]
+    ]
     return primary_id, primary_model, fallback_models
