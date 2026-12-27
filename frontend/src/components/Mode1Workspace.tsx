@@ -1,12 +1,24 @@
 import { useRef, useState } from 'react'
-import { streamMode1Mediate } from '../api/sseClient'
+import { recordReplayFixture, streamMode1Mediate } from '../api/sseClient'
 import type { IntentSpec, MediatorResult } from '../types/contracts'
 import { DiffInspector } from './DiffInspector'
+
+const PRESET1_ID = 'preset1_mode1_bug_trap'
+const PRESET1_PROMPT =
+  'Write a typed Python function moving_average(values: list[float], window: int) -> list[float] using stdlib only, raising ValueError on invalid window, with a self-check assertion.'
+const PRESET2_ID = 'preset2_mode1_rollback_contract'
+const PRESET2_PROMPT =
+  'Return a strict JSON incident triage summary with severity, root_cause, failover_used, and action_items (no markdown fences).'
+const PRESET3_ID = 'preset3_mode2_mvp_stack'
+const PRESET3_GOAL =
+  'Plan a $0/mo MVP deployment stack comparing AWS Amplify Basic vs. Vercel + Supabase with Postgres, auth, and hard cost caps.'
 
 interface Mode1WorkspaceProps {
   selectedModel: string
   replayMode: boolean
+  onEnableReplay?: () => void
   onEscalateToMode2?: (promptText: string) => void
+  onLaunchMode2Preset?: (fixtureId: string, goalText: string) => void
 }
 
 type StageKey =
@@ -31,7 +43,9 @@ const STAGES: { key: Exclude<StageKey, 'idle' | 'error'>; label: string }[] = [
 export function Mode1Workspace({
   selectedModel,
   replayMode,
+  onEnableReplay,
   onEscalateToMode2,
+  onLaunchMode2Preset,
 }: Mode1WorkspaceProps) {
   const [prompt, setPrompt] = useState(
     'Summarize the CAP theorem in three concise bullet points for backend engineers.',
@@ -44,6 +58,9 @@ export function Mode1Workspace({
   const [servedFromReplay, setServedFromReplay] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [recordingState, setRecordingState] = useState<'idle' | 'saving' | 'saved' | 'error'>(
+    'idle',
+  )
   const abortRef = useRef<AbortController | null>(null)
 
   const isRunning =
@@ -53,9 +70,18 @@ export function Mode1Workspace({
     stage === 'verifying_semantic' ||
     stage === 'fixing'
 
-  const handleRun = async () => {
-    const trimmed = prompt.trim()
+  const handleRun = async (opts?: {
+    promptText?: string
+    forceReplay?: boolean
+    fixtureId?: string
+  }) => {
+    const trimmed = (opts?.promptText ?? prompt).trim()
     if (!trimmed || isRunning) return
+
+    const useReplay = opts?.forceReplay ?? replayMode
+    const fixtureId = opts?.fixtureId ?? (useReplay ? 'mode1_bare_stub' : undefined)
+    if (opts?.promptText) setPrompt(opts.promptText)
+    if (opts?.forceReplay) onEnableReplay?.()
 
     abortRef.current?.abort()
     const controller = new AbortController()
@@ -66,9 +92,10 @@ export function Mode1Workspace({
     setIntentSpec(null)
     setOutput('')
     setResult(null)
-    setServedFromReplay(replayMode)
+    setServedFromReplay(useReplay)
     setErrorMsg(null)
     setCopied(false)
+    setRecordingState('idle')
 
     try {
       await streamMode1Mediate(
@@ -76,8 +103,8 @@ export function Mode1Workspace({
           prompt: trimmed,
           executor_model: selectedModel,
           max_repairs: 2,
-          replay_mode: replayMode,
-          replay_fixture_id: replayMode ? 'mode1_bare_stub' : undefined,
+          replay_mode: useReplay,
+          replay_fixture_id: fixtureId,
         },
         {
           onRunStarted: (data) => {
@@ -129,10 +156,69 @@ export function Mode1Workspace({
     window.setTimeout(() => setCopied(false), 1500)
   }
 
+  const handleRecordReplay = async () => {
+    if (!result || recordingState === 'saving') return
+    setRecordingState('saving')
+    try {
+      await recordReplayFixture(result.run_id, `Mode 1: ${result.intent_spec.task_summary.slice(0, 60)}`)
+      setRecordingState('saved')
+    } catch {
+      setRecordingState('error')
+    }
+  }
+
+  const failoverDetected =
+    Boolean(result) &&
+    (result!.rollback_triggered ||
+      result!.intent_spec.ambiguity_assumptions.some((a) => /failover/i.test(a)) ||
+      result!.diff_summary.toLowerCase().includes('failover'))
+
   const stageIndex = STAGES.findIndex((item) => item.key === stage)
 
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-6 sm:px-6">
+      {/* One-Click Golden Replay Presets */}
+      <section className="flex flex-wrap items-center gap-2 rounded-lg border border-[#262F3D] bg-[#12161C] px-4 py-2.5">
+        <span className="mr-1 font-mono text-[10px] uppercase tracking-wider text-[#667085]">
+          Demo Presets
+        </span>
+        <button
+          type="button"
+          onClick={() =>
+            void handleRun({
+              promptText: PRESET1_PROMPT,
+              forceReplay: true,
+              fixtureId: PRESET1_ID,
+            })
+          }
+          disabled={isRunning}
+          className="rounded border border-[#262F3D] bg-[#0B0D10] px-2.5 py-1 font-mono text-[11px] text-[#F3F5F8] transition-colors duration-150 hover:border-[#10B981]/60 hover:bg-[#1B212B] disabled:opacity-50"
+        >
+          Preset 1: Monty Self-Fix
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            void handleRun({
+              promptText: PRESET2_PROMPT,
+              forceReplay: true,
+              fixtureId: PRESET2_ID,
+            })
+          }
+          disabled={isRunning}
+          className="rounded border border-[#262F3D] bg-[#0B0D10] px-2.5 py-1 font-mono text-[11px] text-[#F3F5F8] transition-colors duration-150 hover:border-[#F59E0B]/60 hover:bg-[#1B212B] disabled:opacity-50"
+        >
+          Preset 2: Cross-Family Rollback
+        </button>
+        <button
+          type="button"
+          onClick={() => onLaunchMode2Preset?.(PRESET3_ID, PRESET3_GOAL)}
+          className="rounded border border-[#262F3D] bg-[#0B0D10] px-2.5 py-1 font-mono text-[11px] text-[#F3F5F8] transition-colors duration-150 hover:border-[#10B981]/60 hover:bg-[#1B212B]"
+        >
+          Preset 3: $0/mo MVP Stack DAG
+        </button>
+      </section>
+
       {/* Prompt Composer */}
       <section className="rounded-lg border border-[#262F3D] bg-[#12161C] p-4">
         <div className="mb-2 flex items-center justify-between gap-2">
@@ -231,6 +317,61 @@ export function Mode1Workspace({
           )}
         </div>
       </section>
+
+      {/* Compact Telemetry Strip */}
+      {result && (
+        <section
+          data-testid="telemetry-strip"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#262F3D] bg-[#12161C] px-4 py-2 font-mono text-[11px]"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`rounded border px-1.5 py-0.5 ${
+                failoverDetected
+                  ? 'border-[#F59E0B]/60 bg-[#F59E0B]/15 text-[#F59E0B]'
+                  : 'border-[#262F3D] bg-[#0B0D10] text-[#F3F5F8]'
+              }`}
+            >
+              {result.executor_model} → {result.verifier_model}
+              {failoverDetected ? ' (failover)' : ''}
+            </span>
+            <span className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 text-[#10B981]">
+              {result.total_latency_ms} ms
+            </span>
+            <span className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 text-[#9AA4B2]">
+              repairs: {result.repair_passes_used}
+            </span>
+            <span className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 text-[#9AA4B2]">
+              caught: {result.issues_caught_count}
+            </span>
+            {result.rollback_triggered && (
+              <span className="rounded border border-[#F59E0B]/60 bg-[#F59E0B]/15 px-1.5 py-0.5 font-medium text-[#F59E0B]">
+                ROLLBACK
+              </span>
+            )}
+            {result.served_from_replay && (
+              <span className="rounded border border-[#F59E0B]/60 bg-[#F59E0B]/15 px-1.5 py-0.5 font-medium text-[#F59E0B]">
+                REPLAY
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleRecordReplay()}
+            disabled={recordingState === 'saving' || recordingState === 'saved'}
+            className="rounded border border-[#262F3D] bg-[#1B212B] px-2.5 py-1 text-[10px] text-[#F3F5F8] transition-colors duration-150 hover:border-[#10B981]/60 disabled:opacity-60"
+          >
+            {recordingState === 'saving'
+              ? 'Recording...'
+              : recordingState === 'saved'
+                ? 'Saved to Replay'
+                : recordingState === 'error'
+                  ? 'Retry Record'
+                  : 'Record to Replay'}
+          </button>
+        </section>
+      )}
 
       {/* Error Banner */}
       {errorMsg && (

@@ -35,7 +35,7 @@ export function TopBar({
               AI Verification Mediator
             </h1>
             <span className="hidden rounded border border-[#262F3D] bg-[#12161C] px-1.5 py-0.5 font-mono text-[10px] text-[#9AA4B2] sm:inline">
-              {activeMode === 'mode1' ? 'MODE 1 · SLICE 2' : 'MODE 2 · SLICE 3'}
+              {activeMode === 'mode1' ? 'MODE 1 · MEDIATOR' : 'MODE 2 · DAG'}
             </span>
           </div>
         </div>

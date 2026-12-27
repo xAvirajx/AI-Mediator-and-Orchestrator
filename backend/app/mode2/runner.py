@@ -478,6 +478,9 @@ async def _continue_execution_loop(
             last_verified_output = existing.verified_output
 
     mcp_servers = [] if use_replay else load_mcp_servers(settings.tools_registry_path)
+    replay_cache_key = (
+        await store.get_workflow_replay_cache_key(state.run_id) if use_replay else None
+    )
 
     while True:
         node = _next_runnable_node(state)
@@ -555,6 +558,7 @@ async def _continue_execution_loop(
                     node.node_id,
                     node.title,
                     node.expected_output_format,
+                    cache_key=replay_cache_key,
                 )
                 primary_id = state.selected_executor_model
                 executor_family = infer_provider_and_family(primary_id)[1]

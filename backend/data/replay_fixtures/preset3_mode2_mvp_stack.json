@@ -1,0 +1,105 @@
+{
+  "cache_key": "preset3_mode2_mvp_stack",
+  "mode": "mode2",
+  "label": "Preset 3: $0/mo MVP Stack DAG (Hybrid Handoff)",
+  "payload": {
+    "plan_id": "replay_preset3_m2_mvp_001",
+    "user_goal": "Plan a $0/mo MVP deployment stack comparing AWS Amplify Basic vs. Vercel + Supabase with Postgres, auth, and hard cost caps.",
+    "workflow_title": "$0/mo MVP Stack: Amplify vs. Vercel + Supabase",
+    "goal_summary": "Compare free-tier quotas, Postgres + auth readiness, and hard cost caps with persisted guided handoffs.",
+    "nodes": [
+      {
+        "node_id": "gather_quotas",
+        "title": "Gather 2026 Free-Tier Quotas",
+        "execution_mode": "auto_exec",
+        "tool_id": "web_search",
+        "tool_name": "Web Search",
+        "rationale": "Collect current free-tier build minutes, Postgres storage, auth MAU, and overage billing rules.",
+        "dependencies": [],
+        "official_url": "https://pypi.org/project/ddgs/",
+        "outbound_prompt_preview": "Search official 2026 pricing docs for AWS Amplify Basic, Vercel Hobby, and Supabase Free. Extract exact monthly limits and whether a credit card is required.",
+        "expected_output_format": "markdown"
+      },
+      {
+        "node_id": "cost_cap_check",
+        "title": "Model Hard Cost-Cap Scenarios",
+        "execution_mode": "auto_exec",
+        "tool_id": "python_sandbox",
+        "tool_name": "Python Sandbox (Monty)",
+        "rationale": "Verify traffic, egress, and 7-day idle pause math deterministically in the local Python sandbox.",
+        "dependencies": ["gather_quotas"],
+        "official_url": "https://github.com/pydantic/monty",
+        "outbound_prompt_preview": "Compute worst-case monthly cost at 1k, 10k, and 50k visits for AWS Amplify Basic vs Vercel Hobby + Supabase Free. Flag any tier lacking a hard $0 stop.",
+        "expected_output_format": "json"
+      },
+      {
+        "node_id": "handoff_amplify",
+        "title": "Review AWS Amplify Basic Setup",
+        "execution_mode": "guided_handoff",
+        "tool_id": "aws_amplify_basic",
+        "tool_name": "AWS Amplify Basic",
+        "rationale": "AWS Amplify console requires manual IAM account access and explicit AWS Budget zero-spend alerts.",
+        "dependencies": ["cost_cap_check"],
+        "official_url": "https://aws.amazon.com/amplify/",
+        "outbound_prompt_preview": "In the AWS Amplify Console, verify 12-month Free Tier eligibility, confirm Cognito + DynamoDB/RDS requirements, and configure an AWS Budgets $0.01 alert before connecting a repository. Paste back the confirmed free-tier checklist.",
+        "expected_output_format": "artifact_url_or_text"
+      },
+      {
+        "node_id": "handoff_vercel_supabase",
+        "title": "Check Vercel + Supabase Free Limits",
+        "execution_mode": "guided_handoff",
+        "tool_id": "supabase",
+        "tool_name": "Supabase",
+        "rationale": "Vercel + Supabase provisioning runs in closed SaaS consoles with no OAuth integration in this MVP.",
+        "dependencies": ["cost_cap_check"],
+        "official_url": "https://supabase.com",
+        "outbound_prompt_preview": "Confirm Supabase Free project quota (500 MB Postgres, Auth MAU, 7-day pause rule) and pair with Vercel Hobby (https://vercel.com) non-commercial deployment rules. Paste back the confirmed limit summary and project setup notes.",
+        "expected_output_format": "artifact_url_or_text"
+      },
+      {
+        "node_id": "synthesize_decision",
+        "title": "Synthesize Tradeoff Matrix",
+        "execution_mode": "auto_exec",
+        "tool_id": "llm_reasoning",
+        "tool_name": "LLM Reasoning",
+        "rationale": "Combine deterministic cost math and guided handoff confirmations into a single decision brief.",
+        "dependencies": ["handoff_amplify", "handoff_vercel_supabase"],
+        "official_url": "https://ai.pydantic.dev",
+        "outbound_prompt_preview": "Produce a concise comparison table: AWS Amplify Basic vs Vercel + Supabase across $0/mo guarantee, Postgres + Auth integration, cold starts/pauses, and migration path. End with one clear recommendation.",
+        "expected_output_format": "markdown"
+      }
+    ],
+    "edges": [
+      { "source": "gather_quotas", "target": "cost_cap_check" },
+      { "source": "cost_cap_check", "target": "handoff_amplify" },
+      { "source": "cost_cap_check", "target": "handoff_vercel_supabase" },
+      { "source": "handoff_amplify", "target": "synthesize_decision" },
+      { "source": "handoff_vercel_supabase", "target": "synthesize_decision" }
+    ],
+    "discovered_tools": [
+      {
+        "name": "AWS Amplify Basic",
+        "url": "https://aws.amazon.com/amplify/",
+        "snippet": "12-month AWS Free Tier hosting and backend primitives with IAM and Cognito integration.",
+        "provider": "registry",
+        "http_status": 200
+      },
+      {
+        "name": "Vercel",
+        "url": "https://vercel.com",
+        "snippet": "Hobby $0/mo plan for non-commercial projects with Git preview deployments.",
+        "provider": "registry",
+        "http_status": 200
+      },
+      {
+        "name": "Supabase",
+        "url": "https://supabase.com",
+        "snippet": "Free tier includes 500 MB Postgres, Auth, Storage, and 2 active projects.",
+        "provider": "registry",
+        "http_status": 200
+      }
+    ],
+    "served_from_replay": true,
+    "planner_model": "replay-fixture-v1"
+  }
+}

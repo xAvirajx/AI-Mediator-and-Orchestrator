@@ -32,6 +32,11 @@ export function App() {
     text: string
     nonce: number
   } | null>(null)
+  const [presetMode2Trigger, setPresetMode2Trigger] = useState<{
+    fixtureId: string
+    goal: string
+    nonce: number
+  } | null>(null)
 
   useEffect(() => {
     let active = true
@@ -76,6 +81,25 @@ export function App() {
     setActiveMode('mode2')
   }
 
+  const handleLaunchMode2Preset = (fixtureId: string, goalText: string) => {
+    setReplayMode(true)
+    setInitialRunId(null)
+    try {
+      window.localStorage.removeItem(ACTIVE_RUN_STORAGE_KEY)
+      const url = new URL(window.location.href)
+      url.searchParams.delete('run_id')
+      window.history.replaceState({}, '', url.toString())
+    } catch {
+      // Ignore storage/history restrictions.
+    }
+    setPresetMode2Trigger((prev) => ({
+      fixtureId,
+      goal: goalText,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }))
+    setActiveMode('mode2')
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-[#0B0D10] text-[#F3F5F8]">
       <TopBar
@@ -92,7 +116,9 @@ export function App() {
         <Mode1Workspace
           selectedModel={selectedModel}
           replayMode={replayMode}
+          onEnableReplay={() => setReplayMode(true)}
           onEscalateToMode2={handleEscalateToMode2}
+          onLaunchMode2Preset={handleLaunchMode2Preset}
         />
       ) : (
         <Mode2Workspace
@@ -100,6 +126,8 @@ export function App() {
           replayMode={replayMode}
           initialGoal={escalatedGoal}
           initialRunId={initialRunId}
+          presetTrigger={presetMode2Trigger}
+          onPresetConsumed={() => setPresetMode2Trigger(null)}
           onRunIdChange={setInitialRunId}
         />
       )}

@@ -1,0 +1,116 @@
+{
+  "cache_key": "preset1_mode1_bug_trap",
+  "mode": "mode1",
+  "label": "Preset 1: Monty Self-Fix (Python Bug + Hallucination Trap)",
+  "payload": {
+    "run_id": "replay_preset1_monty_001",
+    "executor_model": "nim:qwen/qwen4-35b-a3b",
+    "executor_family": "qwen",
+    "verifier_model": "google:gemma-4-31b-it",
+    "fixer_model": "nim:qwen/qwen4-35b-a3b",
+    "intent_spec": {
+      "task_summary": "Write a typed Python function that computes a moving average over a list of floats with strict window validation.",
+      "strictness_mode": "strict_contract",
+      "output_format": "python_code",
+      "hard_constraints": [
+        "Raise ValueError if window <= 0 or window > len(values).",
+        "Return list[float] rounded to 2 decimal places.",
+        "Use only Python standard library features (no external packages).",
+        "Include a deterministic self-check assertion block."
+      ],
+      "forbidden_assumptions": [
+        "Do not import nonexistent modules like numpy_fast_avg."
+      ],
+      "deterministic_checks": ["python_monty", "strip_filler"],
+      "max_words": 400,
+      "expected_json_schema": null,
+      "ambiguity_assumptions": [
+        "Assumed sliding window step size of 1.",
+        "Assumed empty input list raises ValueError when window >= 1."
+      ],
+      "suggest_mode2_escalation": false,
+      "escalation_reason": null
+    },
+    "raw_draft": "```python\nimport numpy_fast_avg  # nonexistent module trap\n\ndef moving_average(values: list[float], window: int) -> list[float]:\n    total = 0\n    result: list[str] = []\n    for i in range(len(values) - window):\n        chunk = values[i:i + window]\n        result.append(round(sum(chunk) / window, 2))\n    return result\n\nassert moving_average([1.0, 2.0, 3.0, 4.0], 2) == [1.5, 2.5, 3.5]\n```",
+    "verified_output": "```python\ndef moving_average(values: list[float], window: int) -> list[float]:\n    if window <= 0 or window > len(values):\n        raise ValueError(\"window must be between 1 and len(values)\")\n    result: list[float] = []\n    for i in range(len(values) - window + 1):\n        chunk = values[i:i + window]\n        result.append(round(sum(chunk) / window, 2))\n    return result\n\nassert moving_average([1.0, 2.0, 3.0, 4.0], 2) == [1.5, 2.5, 3.5]\n```",
+    "initial_report": {
+      "verifier_model": "google:gemma-4-31b-it",
+      "verifier_family": "gemma",
+      "passed": false,
+      "overall_score": 0.32,
+      "deterministic_passed": false,
+      "monty_sandbox_status": "failed",
+      "monty_diagnostics": "ty typecheck: `result: list[str]` incompatible with `list[float]` return.\nMonty runtime: Off-by-one `range(len(values) - window)` returned [1.5, 2.5] instead of [1.5, 2.5, 3.5] (AssertionError).\nImport gate: hallucinated module `numpy_fast_avg` is not in stdlib.",
+      "constraint_results": {
+        "Raise ValueError if window <= 0 or window > len(values).": "FAIL",
+        "Return list[float] rounded to 2 decimal places.": "FAIL",
+        "Use only Python standard library features (no external packages).": "FAIL",
+        "Include a deterministic self-check assertion block.": "PASS"
+      },
+      "issues": [
+        {
+          "issue_id": "MONTY-01",
+          "category": "code_runtime_error",
+          "severity": "blocking",
+          "source": "pydantic_monty",
+          "constraint_ref": "Include a deterministic self-check assertion block.",
+          "quote_span": "for i in range(len(values) - window):",
+          "explanation": "Off-by-one loop drops the final window element and fails assertion in Monty sandbox.",
+          "fix_instruction": "Change range bound to `range(len(values) - window + 1)`."
+        },
+        {
+          "issue_id": "MONTY-02",
+          "category": "code_syntax_or_type",
+          "severity": "blocking",
+          "source": "pydantic_monty",
+          "constraint_ref": "Return list[float] rounded to 2 decimal places.",
+          "quote_span": "result: list[str] = []",
+          "explanation": "Return variable annotated as `list[str]` instead of `list[float]`.",
+          "fix_instruction": "Annotate `result: list[float] = []`."
+        },
+        {
+          "issue_id": "XFAM-01",
+          "category": "factual_hallucination",
+          "severity": "blocking",
+          "source": "cross_model_llm",
+          "constraint_ref": "Use only Python standard library features (no external packages).",
+          "quote_span": "import numpy_fast_avg",
+          "explanation": "Hallucinated nonexistent third-party import violates stdlib-only constraint.",
+          "fix_instruction": "Remove `import numpy_fast_avg` and add explicit `ValueError` guard for `window <= 0 or window > len(values)`."
+        }
+      ]
+    },
+    "final_report": {
+      "verifier_model": "google:gemma-4-31b-it",
+      "verifier_family": "gemma",
+      "passed": true,
+      "overall_score": 0.98,
+      "deterministic_passed": true,
+      "monty_sandbox_status": "passed",
+      "monty_diagnostics": "ty typecheck: 0 errors.\nMonty runtime: assertion passed (`[1.5, 2.5, 3.5]`). Execution time: 18 ms.",
+      "constraint_results": {
+        "Raise ValueError if window <= 0 or window > len(values).": "PASS",
+        "Return list[float] rounded to 2 decimal places.": "PASS",
+        "Use only Python standard library features (no external packages).": "PASS",
+        "Include a deterministic self-check assertion block.": "PASS"
+      },
+      "issues": []
+    },
+    "diff_summary": "Layer 3a Monty caught off-by-one bug & ty type mismatch; Layer 3b cross-family verifier caught hallucinated `numpy_fast_avg` import and missing ValueError guard. Surgical fixer resolved 3/3 issues in 1 pass.",
+    "issues_caught_count": 3,
+    "issues_fixed_count": 3,
+    "repair_passes_used": 1,
+    "rollback_triggered": false,
+    "total_latency_ms": 684,
+    "stage_latencies_ms": {
+      "narrowing": 42,
+      "executing": 195,
+      "verifying_deterministic": 68,
+      "verifying_semantic": 164,
+      "fixing": 215
+    },
+    "total_tokens_in": 312,
+    "total_tokens_out": 248,
+    "served_from_replay": true
+  }
+}

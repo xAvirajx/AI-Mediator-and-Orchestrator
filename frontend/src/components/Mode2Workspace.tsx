@@ -14,6 +14,7 @@ import {
   fetchToolsRegistry,
   getWorkflowRun,
   postMode2Plan,
+  recordReplayFixture,
   resumeWorkflowNode,
   streamWorkflowRun,
 } from '../api/sseClient'
@@ -141,6 +142,8 @@ interface Mode2WorkspaceProps {
   replayMode: boolean
   initialGoal?: { text: string; nonce: number } | null
   initialRunId?: string | null
+  presetTrigger?: { fixtureId: string; goal: string; nonce: number } | null
+  onPresetConsumed?: () => void
   onRunIdChange?: (runId: string | null) => void
 }
 
@@ -149,6 +152,8 @@ export function Mode2Workspace({
   replayMode,
   initialGoal,
   initialRunId,
+  presetTrigger,
+  onPresetConsumed,
   onRunIdChange,
 }: Mode2WorkspaceProps) {
   const [goal, setGoal] = useState(initialGoal?.text || PRESET_MVP_GOAL)
@@ -167,6 +172,10 @@ export function Mode2Workspace({
   const [drawerDismissed, setDrawerDismissed] = useState(false)
   const [registryTools, setRegistryTools] = useState<ToolRegistryEntry[]>([])
   const [showRegistry, setShowRegistry] = useState(false)
+  const [recordingState, setRecordingState] = useState<'idle' | 'saving' | 'saved' | 'error'>(
+    'idle',
+  )
+  const lastPresetNonceRef = useRef<number>(0)
 
   const plan = runState?.graph ?? null
   const activeHandoff: HandoffPacket | null = runState?.active_handoff ?? null
@@ -211,12 +220,12 @@ export function Mode2Workspace({
   // Hydrate exact WorkflowRunState once per initialRunId on reload.
   useEffect(() => {
     if (!initialRunId || hydratedRunIdRef.current === initialRunId) return
-    hydratedRunIdRef.current = initialRunId
     let active = true
     void (async () => {
       try {
         const hydrated = await getWorkflowRun(initialRunId)
         if (!active) return
+        hydratedRunIdRef.current = initialRunId
         setRunState(hydrated)
         setGoal(hydrated.user_goal)
         setSelectedNodeId(
@@ -462,33 +471,65 @@ export function Mode2Workspace({
     },
   })
 
-  const handlePlan = async () => {
-    const trimmed = goal.trim()
-    if (!trimmed || loading) return
-    abortRef.current?.abort()
-    setLoading(true)
-    setError(null)
-    setHandoffWarning(null)
-    setCopiedPrompt(false)
-    setStreamedBuffers({})
-    setDrawerDismissed(false)
+  const handlePlan = useCallback(
+    async (opts?: { goalText?: string; forceReplay?: boolean; fixtureId?: string }) => {
+      const trimmed = (opts?.goalText ?? goal).trim()
+      if (!trimmed || loading) return
+      const useReplay = opts?.forceReplay ?? replayMode
+      if (opts?.goalText) setGoal(opts.goalText)
+      abortRef.current?.abort()
+      setLoading(true)
+      setError(null)
+      setHandoffWarning(null)
+      setCopiedPrompt(false)
+      setStreamedBuffers({})
+      setDrawerDismissed(false)
+      setRecordingState('idle')
 
+      try {
+        const response = await postMode2Plan({
+          goal: trimmed,
+          executor_model: selectedModel,
+          allow_web_discovery: allowDiscovery,
+          replay_mode: useReplay,
+          replay_fixture_id: opts?.fixtureId,
+        })
+        hydratedRunIdRef.current = response.run_id
+        setRunState(response.state)
+        setSelectedNodeId(response.state.graph.nodes[0]?.node_id ?? null)
+        persistActiveRunId(response.run_id)
+        onRunIdChange?.(response.run_id)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to build Mode 2 DAG plan.')
+      } finally {
+        setLoading(false)
+      }
+    },
+    [allowDiscovery, goal, loading, onRunIdChange, replayMode, selectedModel],
+  )
+
+  useEffect(() => {
+    if (!presetTrigger || presetTrigger.nonce === lastPresetNonceRef.current) return
+    lastPresetNonceRef.current = presetTrigger.nonce
+    onPresetConsumed?.()
+    void handlePlan({
+      goalText: presetTrigger.goal,
+      forceReplay: true,
+      fixtureId: presetTrigger.fixtureId,
+    })
+  }, [handlePlan, onPresetConsumed, presetTrigger])
+
+  const handleRecordReplay = async () => {
+    if (!runState || recordingState === 'saving') return
+    setRecordingState('saving')
     try {
-      const response = await postMode2Plan({
-        goal: trimmed,
-        executor_model: selectedModel,
-        allow_web_discovery: allowDiscovery,
-        replay_mode: replayMode,
-      })
-      hydratedRunIdRef.current = response.run_id
-      setRunState(response.state)
-      setSelectedNodeId(response.state.graph.nodes[0]?.node_id ?? null)
-      persistActiveRunId(response.run_id)
-      onRunIdChange?.(response.run_id)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to build Mode 2 DAG plan.')
-    } finally {
-      setLoading(false)
+      await recordReplayFixture(
+        runState.run_id,
+        `Mode 2: ${runState.graph.workflow_title.slice(0, 60)}`,
+      )
+      setRecordingState('saved')
+    } catch {
+      setRecordingState('error')
     }
   }
 
@@ -673,6 +714,54 @@ export function Mode2Workspace({
           </div>
         )}
       </section>
+
+      {runState && (
+        <section
+          data-testid="mode2-telemetry-strip"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#262F3D] bg-[#12161C] px-4 py-2 font-mono text-[11px]"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 text-[#F3F5F8]">
+              {runState.selected_executor_model}
+            </span>
+            <span className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 text-[#10B981]">
+              {Object.values(runState.node_states).reduce((sum, n) => sum + (n.latency_ms || 0), 0)}{' '}
+              ms
+            </span>
+            <span className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 text-[#9AA4B2]">
+              retries:{' '}
+              {Object.values(runState.node_states).reduce(
+                (sum, n) => sum + (n.retries_used || 0),
+                0,
+              )}
+            </span>
+            <span className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 text-[#9AA4B2]">
+              status: {runState.status}
+            </span>
+            {runState.served_from_replay && (
+              <span className="rounded border border-[#F59E0B]/60 bg-[#F59E0B]/15 px-1.5 py-0.5 font-medium text-[#F59E0B]">
+                REPLAY
+              </span>
+            )}
+          </div>
+          {runState.status === 'COMPLETED' && (
+            <button
+              type="button"
+              onClick={() => void handleRecordReplay()}
+              disabled={recordingState === 'saving' || recordingState === 'saved'}
+              className="rounded border border-[#262F3D] bg-[#1B212B] px-2.5 py-1 text-[10px] text-[#F3F5F8] transition-colors duration-150 hover:border-[#10B981]/60 disabled:opacity-60"
+            >
+              {recordingState === 'saving'
+                ? 'Recording...'
+                : recordingState === 'saved'
+                  ? 'Saved to Replay'
+                  : recordingState === 'error'
+                    ? 'Retry Record'
+                    : 'Record to Replay'}
+            </button>
+          )}
+        </section>
+      )}
 
       {activeHandoff && !drawerDismissed && (
         <HandoffDrawer

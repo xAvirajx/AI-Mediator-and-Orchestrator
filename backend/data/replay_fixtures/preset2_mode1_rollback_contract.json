@@ -1,0 +1,98 @@
+{
+  "cache_key": "preset2_mode1_rollback_contract",
+  "mode": "mode1",
+  "label": "Preset 2: Cross-Family Rollback & Strict JSON Contract",
+  "payload": {
+    "run_id": "replay_preset2_rollback_001",
+    "executor_model": "nim:qwen/qwen4-35b-a3b",
+    "executor_family": "qwen",
+    "verifier_model": "openrouter:z-ai/glm-5.3:free",
+    "fixer_model": "google:gemma-4-31b-it",
+    "intent_spec": {
+      "task_summary": "Return a strict JSON incident triage summary with severity, root_cause, failover_used, and action_items.",
+      "strictness_mode": "strict_contract",
+      "output_format": "json",
+      "hard_constraints": [
+        "Output valid JSON only with no markdown fences or preamble.",
+        "Include keys: severity, root_cause, failover_used, action_items.",
+        "severity must be one of P0, P1, P2, P3.",
+        "action_items must contain at least 2 concrete steps."
+      ],
+      "forbidden_assumptions": [
+        "Do not invent customer names or unverified SLA percentages."
+      ],
+      "deterministic_checks": ["json_parse", "strip_filler"],
+      "max_words": 200,
+      "expected_json_schema": {
+        "type": "object",
+        "required": ["severity", "root_cause", "failover_used", "action_items"]
+      },
+      "ambiguity_assumptions": [
+        "Simulated primary verifier 429 triggered cross-family failover to openrouter:z-ai/glm-5.3:free."
+      ],
+      "suggest_mode2_escalation": false,
+      "escalation_reason": null
+    },
+    "raw_draft": "{\n  \"severity\": \"P1\",\n  \"root_cause\": \"Primary provider HTTP 429 exhausted retry window; circuit breaker failed over to secondary family.\",\n  \"failover_used\": true,\n  \"action_items\": [\n    \"Increase token-bucket headroom for burst SSE traffic.\",\n    \"Verify cross-family failover chain health before peak load.\"\n  ]\n}",
+    "verified_output": "{\n  \"severity\": \"P1\",\n  \"root_cause\": \"Primary provider HTTP 429 exhausted retry window; circuit breaker failed over to secondary family.\",\n  \"failover_used\": true,\n  \"action_items\": [\n    \"Increase token-bucket headroom for burst SSE traffic.\",\n    \"Verify cross-family failover chain health before peak load.\"\n  ]\n}",
+    "initial_report": {
+      "verifier_model": "openrouter:z-ai/glm-5.3:free",
+      "verifier_family": "glm",
+      "passed": true,
+      "overall_score": 0.91,
+      "deterministic_passed": true,
+      "monty_sandbox_status": "not_applicable",
+      "monty_diagnostics": null,
+      "constraint_results": {
+        "Output valid JSON only with no markdown fences or preamble.": "PASS",
+        "Include keys: severity, root_cause, failover_used, action_items.": "PASS",
+        "severity must be one of P0, P1, P2, P3.": "PASS",
+        "action_items must contain at least 2 concrete steps.": "PASS"
+      },
+      "issues": [
+        {
+          "issue_id": "XFAM-02",
+          "category": "constraint_violation",
+          "severity": "advisory",
+          "source": "cross_model_llm",
+          "constraint_ref": "action_items must contain at least 2 concrete steps.",
+          "quote_span": "Increase token-bucket headroom for burst SSE traffic.",
+          "explanation": "Repair candidate attempted to add markdown prose around JSON, dropping score from 0.91 to 0.58. Score-monotonicity rollback preserved the valid JSON draft.",
+          "fix_instruction": "Keep strict JSON-only output; rollback applied automatically."
+        }
+      ]
+    },
+    "final_report": {
+      "verifier_model": "openrouter:z-ai/glm-5.3:free",
+      "verifier_family": "glm",
+      "passed": true,
+      "overall_score": 0.91,
+      "deterministic_passed": true,
+      "monty_sandbox_status": "not_applicable",
+      "monty_diagnostics": null,
+      "constraint_results": {
+        "Output valid JSON only with no markdown fences or preamble.": "PASS",
+        "Include keys: severity, root_cause, failover_used, action_items.": "PASS",
+        "severity must be one of P0, P1, P2, P3.": "PASS",
+        "action_items must contain at least 2 concrete steps.": "PASS"
+      },
+      "issues": []
+    },
+    "diff_summary": "Cross-family failover (nim -> glm) caught advisory phrasing. Repair candidate regressed JSON strictness (0.91 -> 0.58), so score-monotonicity rollback restored the initial strict-JSON draft.",
+    "issues_caught_count": 1,
+    "issues_fixed_count": 0,
+    "repair_passes_used": 1,
+    "rollback_triggered": true,
+    "total_latency_ms": 521,
+    "stage_latencies_ms": {
+      "narrowing": 38,
+      "executing": 144,
+      "verifying_deterministic": 9,
+      "verifying_semantic": 182,
+      "fixing": 148
+    },
+    "total_tokens_in": 264,
+    "total_tokens_out": 118,
+    "served_from_replay": true
+  }
+}

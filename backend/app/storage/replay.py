@@ -23,7 +23,7 @@ async def seed_replay_fixtures(store: SQLiteStore, fixtures_dir: str) -> int:
         mode = str(raw.get("mode") or "mode1")
         label = str(raw.get("label") or cache_key)
         payload = raw.get("payload") or {}
-        await store.upsert_replay_fixture(
+        await store.insert_replay_fixture_if_absent(
             cache_key=cache_key,
             mode=mode,
             label=label,
@@ -111,7 +111,14 @@ _MODE2_REPLAY_NODE_OUTPUTS: dict[str, str] = {
 }
 
 
-def get_mode2_replay_node_output(node_id: str, title: str, expected_format: str) -> str:
+def get_mode2_replay_node_output(
+    node_id: str,
+    title: str,
+    expected_format: str,
+    *,
+    cache_key: str | None = None,
+) -> str:
+    _ = cache_key  # Reserved for per-fixture node output overrides.
     if node_id in _MODE2_REPLAY_NODE_OUTPUTS:
         return _MODE2_REPLAY_NODE_OUTPUTS[node_id]
     if expected_format == "json":

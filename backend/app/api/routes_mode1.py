@@ -49,6 +49,8 @@ async def mediate_mode1(
                 settings=settings,
             )
         async for event_name, payload in source:
+            if event_name == "run_finished" and isinstance(payload, dict) and payload.get("run_id"):
+                await store.save_mode1_run(str(payload["run_id"]), payload)
             yield ServerSentEvent(event=event_name, data=payload)
     except Exception as exc:
         yield ServerSentEvent(

@@ -54,6 +54,15 @@ class SQLiteStore:
         )
         await self._conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS mode1_runs (
+                run_id TEXT PRIMARY KEY,
+                result_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+        await self._conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS workflow_runs (
                 run_id TEXT PRIMARY KEY,
                 user_goal TEXT NOT NULL,
@@ -112,6 +121,53 @@ class SQLiteStore:
                 with anyio.CancelScope(shield=True):
                     await conn.rollback()
                 raise
+
+    async def insert_replay_fixture_if_absent(
+        self,
+        *,
+        cache_key: str,
+        mode: str,
+        label: str,
+        payload: dict[str, Any],
+    ) -> bool:
+        async with self._tx() as conn:
+            now = datetime.now(timezone.utc).isoformat()
+            cur = await conn.execute(
+                """
+                INSERT OR IGNORE INTO replay_fixtures (
+                    cache_key, mode, label, payload_json, created_at
+                )
+                VALUES (?, ?, ?, ?, ?);
+                """,
+                (cache_key, mode, label, json.dumps(payload), now),
+            )
+            return (cur.rowcount or 0) > 0
+
+    async def save_mode1_run(self, run_id: str, payload: dict[str, Any]) -> None:
+        async with self._tx() as conn:
+            now = datetime.now(timezone.utc).isoformat()
+            await conn.execute(
+                """
+                INSERT INTO mode1_runs (run_id, result_json, created_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(run_id) DO UPDATE SET
+                    result_json = excluded.result_json,
+                    created_at = excluded.created_at;
+                """,
+                (run_id, json.dumps(payload), now),
+            )
+
+    async def get_mode1_run(self, run_id: str) -> dict[str, Any] | None:
+        async with self._lock:
+            conn = self._require_conn()
+            async with conn.execute(
+                "SELECT result_json FROM mode1_runs WHERE run_id = ?;",
+                (run_id,),
+            ) as cur:
+                row = await cur.fetchone()
+        if row is None:
+            return None
+        return json.loads(row["result_json"])
 
     async def upsert_replay_fixture(
         self,

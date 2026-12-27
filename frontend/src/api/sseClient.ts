@@ -179,6 +179,21 @@ export async function fetchToolsRegistry(): Promise<ToolsRegistryResponse> {
   return res.json() as Promise<ToolsRegistryResponse>
 }
 
+export async function recordReplayFixture(
+  runId: string,
+  label: string,
+): Promise<{ cache_key: string; saved: boolean }> {
+  const res = await fetch(`/api/v1/replay/record/${encodeURIComponent(runId)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ label }),
+  })
+  if (!res.ok) {
+    throw new Error(await extractErrorDetail(res))
+  }
+  return res.json() as Promise<{ cache_key: string; saved: boolean }>
+}
+
 export async function postMode2Plan(
   body: Mode2PlanRequest,
   signal?: AbortSignal,
