@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+from pydantic_ai.capabilities import ModelFallback
+from pydantic_ai.exceptions import (
+    ContentFilterError,
+    ModelAPIError,
+    ModelEmptyResponseError,
+    ModelRequestTimeout,
+    OutputTokenLimitExceeded,
+)
+from pydantic_ai.models import Model
+
+from backend.app.config import Settings, get_settings
+from backend.app.router.providers import (
+    OPENROUTER_TERMINAL_FALLBACK,
+    create_model,
+    is_provider_configured,
+    validate_model_id,
+)
+
+DEFAULT_FALLBACK_ON: tuple[type[Exception], ...] = (
+    ModelAPIError,
+    ModelRequestTimeout,
+    ModelEmptyResponseError,
+    ContentFilterError,
+    OutputTokenLimitExceeded,
+)
+
+DEFAULT_EXECUTOR_MODEL = "nim:qwen/qwen4-35b-a3b"
+
+
+def get_narrower_chain() -> list[str]:
+    return [
+        "google:gemini-3.5-flash-lite",
+        "nim:nvidia/nemotron-3.5-lightning-30b-a3b",
+        "groq:openai/gpt-oss-20b",
+        "ollama:gemma4:12b",
+    ]
+
+
+def get_executor_chain(preferred_model: str | None = None) -> list[str]:
+    primary = validate_model_id(preferred_model) if preferred_model else DEFAULT_EXECUTOR_MODEL
+    fallbacks = [
+        "google:gemma-4-31b-it",
+        "openrouter:z-ai/glm-5.3:free",
+        OPENROUTER_TERMINAL_FALLBACK,
+        "ollama:gemma4:12b",
+    ]
+    chain = [primary]
+    for model_id in fallbacks:
+        if model_id not in chain:
+            chain.append(model_id)
+    return chain
+
+
+def build_fallback_capability(*fallback_models: Model | str) -> ModelFallback:
+    return ModelFallback(
+        *fallback_models,
+        fallback_on=DEFAULT_FALLBACK_ON,
+        sticky=False,
+        passes=1,
+        initial_delay=0.2,
+        max_delay=2.0,
+    )
+
+
+def build_configured_chain_models(
+    model_ids: list[str],
+    settings: Settings | None = None,
+) -> tuple[str, Model, list[Model]]:
+    cfg = settings or get_settings()
+    configured_ids = [
+        mid for mid in model_ids if is_provider_configured(mid.split(":", 1)[0], cfg)
+    ]
+    if not configured_ids:
+        raise RuntimeError(
+            "No live LLM providers configured. Configure an API key in .env or enable Replay Mode."
+        )
+    primary_id = configured_ids[0]
+    primary_model = create_model(primary_id, cfg)
+    fallback_models = [create_model(mid, cfg) for mid in configured_ids[1:]]
+    return primary_id, primary_model, fallback_models

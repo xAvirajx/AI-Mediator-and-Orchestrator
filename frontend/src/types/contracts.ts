@@ -1,0 +1,129 @@
+export type StrictnessMode =
+  | 'strict_contract'
+  | 'structured_analytical'
+  | 'creative_open'
+
+export type OutputFormat =
+  | 'markdown'
+  | 'json'
+  | 'python_code'
+  | 'plain_text'
+  | 'table'
+
+export type DeterministicCheck =
+  | 'json_parse'
+  | 'python_monty'
+  | 'regex_format'
+  | 'word_limit'
+  | 'url_syntax'
+  | 'strip_filler'
+
+export interface IntentSpec {
+  task_summary: string
+  strictness_mode: StrictnessMode
+  output_format: OutputFormat
+  hard_constraints: string[]
+  forbidden_assumptions: string[]
+  deterministic_checks: DeterministicCheck[]
+  max_words: number | null
+  expected_json_schema: Record<string, unknown> | null
+  ambiguity_assumptions: string[]
+  suggest_mode2_escalation: boolean
+  escalation_reason: string | null
+}
+
+export interface VerificationIssue {
+  issue_id: string
+  category:
+    | 'constraint_violation'
+    | 'factual_hallucination'
+    | 'internal_contradiction'
+    | 'code_syntax_or_type'
+    | 'code_runtime_error'
+    | 'format_invalid'
+    | 'placeholder_or_incomplete'
+    | 'bloat_or_filler'
+  severity: 'blocking' | 'advisory'
+  source: 'deterministic_python' | 'pydantic_monty' | 'cross_model_llm'
+  constraint_ref: string | null
+  quote_span: string
+  explanation: string
+  fix_instruction: string
+}
+
+export interface VerificationReport {
+  verifier_model: string
+  verifier_family: string
+  passed: boolean
+  overall_score: number
+  deterministic_passed: boolean
+  monty_sandbox_status:
+    | 'not_applicable'
+    | 'passed'
+    | 'failed'
+    | 'skipped_external_deps'
+  monty_diagnostics: string | null
+  constraint_results: Record<string, 'PASS' | 'FAIL' | 'NA'>
+  issues: VerificationIssue[]
+}
+
+export interface MediatorResult {
+  run_id: string
+  executor_model: string
+  executor_family: string
+  verifier_model: string
+  fixer_model: string | null
+  intent_spec: IntentSpec
+  raw_draft: string
+  verified_output: string
+  initial_report: VerificationReport
+  final_report: VerificationReport
+  diff_summary: string
+  issues_caught_count: number
+  issues_fixed_count: number
+  repair_passes_used: number
+  rollback_triggered: boolean
+  total_latency_ms: number
+  stage_latencies_ms: Record<string, number>
+  total_tokens_in: number
+  total_tokens_out: number
+  served_from_replay: boolean
+}
+
+export interface ModelInfo {
+  id: string
+  provider: string
+  family: string
+  free_limits: string
+  active: boolean
+  supports_native_json: boolean
+}
+
+export interface HealthResponse {
+  status: string
+  providers_configured: string[]
+  monty_ready: boolean
+  sqlite_wal: boolean
+  replay_fixtures_count: number
+}
+
+export interface Mode1MediateRequest {
+  prompt: string
+  executor_model?: string
+  max_repairs?: 1 | 2
+  replay_mode?: boolean
+  replay_fixture_id?: string
+}
+
+export interface Mode1SSEHandlers {
+  onRunStarted?: (data: {
+    run_id: string
+    executor_model: string
+    served_from_replay: boolean
+  }) => void
+  onStageUpdate?: (data: { stage: string; message: string }) => void
+  onIntentSpec?: (data: IntentSpec) => void
+  onTokenDelta?: (data: { delta: string }) => void
+  onRunFinished?: (data: MediatorResult) => void
+  onRunError?: (data: { error_type: string; message: string }) => void
+}

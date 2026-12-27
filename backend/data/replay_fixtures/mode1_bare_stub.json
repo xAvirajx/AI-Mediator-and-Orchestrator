@@ -1,0 +1,71 @@
+{
+  "cache_key": "mode1_bare_stub",
+  "mode": "mode1",
+  "label": "Mode 1 Bare Loop — CAP Theorem Summary (Replay Stub)",
+  "payload": {
+    "run_id": "replay_m1_bare_001",
+    "executor_model": "nim:qwen/qwen4-35b-a3b",
+    "executor_family": "qwen",
+    "verifier_model": "slice1-stub-passthrough",
+    "fixer_model": null,
+    "intent_spec": {
+      "task_summary": "Summarize the CAP theorem in three concise bullet points for backend engineers.",
+      "strictness_mode": "structured_analytical",
+      "output_format": "markdown",
+      "hard_constraints": [
+        "Include exactly three bullet points.",
+        "Define Consistency, Availability, and Partition Tolerance.",
+        "Use active voice and avoid conversational filler."
+      ],
+      "forbidden_assumptions": [
+        "Do not claim a distributed system can guarantee all three properties during a network partition."
+      ],
+      "deterministic_checks": ["word_limit", "strip_filler"],
+      "max_words": 150,
+      "expected_json_schema": null,
+      "ambiguity_assumptions": [
+        "Assumed standard Gilbert-Lynch CAP definitions for distributed data stores.",
+        "Assumed markdown bullet output without extra preamble."
+      ],
+      "suggest_mode2_escalation": false,
+      "escalation_reason": null
+    },
+    "raw_draft": "- **Consistency (C):** Every read returns the most recent completed write or an error. All nodes agree on the same data view.\n- **Availability (A):** Every non-failing node returns a non-error response to each request. The response does not guarantee the latest write.\n- **Partition Tolerance (P):** The system continues operating when network messages drop or delay between nodes. During a partition, choose either Consistency (CP) or Availability (AP).",
+    "verified_output": "- **Consistency (C):** Every read returns the most recent completed write or an error. All nodes agree on the same data view.\n- **Availability (A):** Every non-failing node returns a non-error response to each request. The response does not guarantee the latest write.\n- **Partition Tolerance (P):** The system continues operating when network messages drop or delay between nodes. During a partition, choose either Consistency (CP) or Availability (AP).",
+    "initial_report": {
+      "verifier_model": "slice1-stub-passthrough",
+      "verifier_family": "qwen",
+      "passed": true,
+      "overall_score": 1.0,
+      "deterministic_passed": true,
+      "monty_sandbox_status": "not_applicable",
+      "monty_diagnostics": null,
+      "constraint_results": {},
+      "issues": []
+    },
+    "final_report": {
+      "verifier_model": "slice1-stub-passthrough",
+      "verifier_family": "qwen",
+      "passed": true,
+      "overall_score": 1.0,
+      "deterministic_passed": true,
+      "monty_sandbox_status": "not_applicable",
+      "monty_diagnostics": null,
+      "constraint_results": {},
+      "issues": []
+    },
+    "diff_summary": "Slice 1 bare loop: served deterministically from cached replay fixture.",
+    "issues_caught_count": 0,
+    "issues_fixed_count": 0,
+    "repair_passes_used": 0,
+    "rollback_triggered": false,
+    "total_latency_ms": 142,
+    "stage_latencies_ms": {
+      "narrowing": 32,
+      "executing": 110
+    },
+    "total_tokens_in": 48,
+    "total_tokens_out": 84,
+    "served_from_replay": true
+  }
+}

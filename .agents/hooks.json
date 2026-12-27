@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "read_file|view_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 D:/AI Mediator and Orchestrator/.agents/hooks/block_secrets.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash D:/AI Mediator and Orchestrator/.agents/hooks/fast_lint.sh",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
