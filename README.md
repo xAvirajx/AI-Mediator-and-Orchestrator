@@ -5,13 +5,13 @@
 **Deterministic verification, cross-family auditing, and honest hybrid DAG orchestration for $0/mo.**
 
 <p align="center">
-  <img alt="Backend: FastAPI and Pydantic AI" src="https://img.shields.io/badge/Backend-FastAPI_%2B_Pydantic_AI-10B981?style=flat-square&labelColor=1B212B&logo=python&logoColor=white" />
-  <img alt="Sandbox: Pydantic Monty (Rust)" src="https://img.shields.io/badge/Sandbox-Pydantic_Monty-F59E0B?style=flat-square&labelColor=1B212B&logo=rust&logoColor=white" />
-  <img alt="Frontend: React 19 and React Flow v13" src="https://img.shields.io/badge/Frontend-React_19_%2B_Flow_v13-10B981?style=flat-square&labelColor=1B212B&logo=react&logoColor=white" />
-  <img alt="Storage: SQLite WAL" src="https://img.shields.io/badge/Storage-SQLite_WAL-10B981?style=flat-square&labelColor=1B212B&logo=sqlite&logoColor=white" />
-  <img alt="Tests: 98 passing" src="https://img.shields.io/badge/Tests-98_passing-10B981?style=flat-square&labelColor=1B212B" />
-  <img alt="Mode 1 Eval: 100% catch, 0% regression" src="https://img.shields.io/badge/Mode_1_Eval-100%25_catch%2C_0%25_reg-10B981?style=flat-square&labelColor=1B212B" />
-  <img alt="Infra Spend: $0 per month" src="https://img.shields.io/badge/Infra_Spend-%240_per_mo-F59E0B?style=flat-square&labelColor=1B212B" />
+  <img alt="Backend: FastAPI + Pydantic AI" src="./assets/badges/backend.svg" />
+  <img alt="Sandbox: Pydantic Monty (Rust)" src="./assets/badges/sandbox.svg" />
+  <img alt="Frontend: React 19 + Flow v13" src="./assets/badges/frontend.svg" />
+  <img alt="Storage: SQLite WAL" src="./assets/badges/storage.svg" />
+  <img alt="Tests: 98 passing" src="./assets/badges/tests.svg" />
+  <img alt="Mode 1 Eval: 100% catch · 0% reg" src="./assets/badges/eval.svg" />
+  <img alt="Infra Spend: $0 / mo" src="./assets/badges/spend.svg" />
 </p>
 
 [Architecture](#architecture) · [Two-Mode Design](#two-mode-design) · [60-Second Judge Demo](#60-second-judge-demo) · [Verification Proof](#verification-proof) · [Quickstart](#quickstart) · [Track 2: Irys Benchmark](#track-2-irys-benchmark)
