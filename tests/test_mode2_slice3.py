@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import socket
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -238,9 +240,26 @@ def test_dag_validator_rejects_unverified_handoff_url() -> None:
         validate_dag_plan(invented_url_plan, registry)
 
 
+def _mock_public_dns(
+    monkeypatch: pytest.MonkeyPatch,
+    allowed_hosts: set[str],
+) -> None:
+    def _fake_getaddrinfo(host: Any, port: Any, *args: Any, **kwargs: Any) -> list[Any]:
+        host_str = str(host).strip().lower().rstrip(".")
+        if host_str in allowed_hosts:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("93.184.216.34", 0))]
+        raise AssertionError(f"Unexpected live DNS lookup in offline test: {host_str}")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo)
+
+
 @pytest.mark.asyncio
-async def test_anti_hallucination_url_gate_verbatim_and_http_200() -> None:
+async def test_anti_hallucination_url_gate_verbatim_and_http_200(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from backend.app.mode2.discovery import DiscoveredCandidate, verify_candidates_against_sources
+
+    _mock_public_dns(monkeypatch, {"supabase.com", "dead-link.example", "error.example"})
 
     status_map = {
         "https://supabase.com": 200,
@@ -304,9 +323,13 @@ async def test_anti_hallucination_url_gate_verbatim_and_http_200() -> None:
 
 
 @pytest.mark.asyncio
-async def test_discovery_skips_unconfigured_providers_gracefully() -> None:
+async def test_discovery_skips_unconfigured_providers_gracefully(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from backend.app.config import Settings
     from backend.app.mode2.discovery import discover_external_tools
+
+    _mock_public_dns(monkeypatch, {"vercel.com"})
 
     settings = Settings(exa_api_key="", tavily_api_key="")
 

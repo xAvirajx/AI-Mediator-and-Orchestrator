@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import aiosqlite
+import anyio
 
 from backend.app.schemas import (
     DAGPlan,
@@ -98,6 +101,18 @@ class SQLiteStore:
             raise RuntimeError("SQLiteStore is not initialized.")
         return self._conn
 
+    @asynccontextmanager
+    async def _tx(self) -> AsyncGenerator[aiosqlite.Connection]:
+        async with self._lock:
+            conn = self._require_conn()
+            try:
+                yield conn
+                await conn.commit()
+            except BaseException:
+                with anyio.CancelScope(shield=True):
+                    await conn.rollback()
+                raise
+
     async def upsert_replay_fixture(
         self,
         *,
@@ -106,8 +121,7 @@ class SQLiteStore:
         label: str,
         payload: dict[str, Any],
     ) -> None:
-        async with self._lock:
-            conn = self._require_conn()
+        async with self._tx() as conn:
             now = datetime.now(timezone.utc).isoformat()
             await conn.execute(
                 """
@@ -121,16 +135,16 @@ class SQLiteStore:
                 """,
                 (cache_key, mode, label, json.dumps(payload), now),
             )
-            await conn.commit()
 
     async def get_replay_fixture(self, cache_key: str) -> dict[str, Any] | None:
-        conn = self._require_conn()
-        async with conn.execute(
-            "SELECT cache_key, mode, label, payload_json, created_at "
-            "FROM replay_fixtures WHERE cache_key = ?;",
-            (cache_key,),
-        ) as cur:
-            row = await cur.fetchone()
+        async with self._lock:
+            conn = self._require_conn()
+            async with conn.execute(
+                "SELECT cache_key, mode, label, payload_json, created_at "
+                "FROM replay_fixtures WHERE cache_key = ?;",
+                (cache_key,),
+            ) as cur:
+                row = await cur.fetchone()
         if row is None:
             return None
         return {
@@ -142,12 +156,13 @@ class SQLiteStore:
         }
 
     async def list_replay_fixtures(self) -> list[dict[str, Any]]:
-        conn = self._require_conn()
-        async with conn.execute(
-            "SELECT cache_key, mode, label, created_at "
-            "FROM replay_fixtures ORDER BY cache_key ASC;"
-        ) as cur:
-            rows = await cur.fetchall()
+        async with self._lock:
+            conn = self._require_conn()
+            async with conn.execute(
+                "SELECT cache_key, mode, label, created_at "
+                "FROM replay_fixtures ORDER BY cache_key ASC;"
+            ) as cur:
+                rows = await cur.fetchall()
         return [
             {
                 "cache_key": r["cache_key"],
@@ -159,9 +174,10 @@ class SQLiteStore:
         ]
 
     async def count_replay_fixtures(self) -> int:
-        conn = self._require_conn()
-        async with conn.execute("SELECT COUNT(*) FROM replay_fixtures;") as cur:
-            row = await cur.fetchone()
+        async with self._lock:
+            conn = self._require_conn()
+            async with conn.execute("SELECT COUNT(*) FROM replay_fixtures;") as cur:
+                row = await cur.fetchone()
         return int(row[0]) if row else 0
 
     async def save_workflow_run(
@@ -170,8 +186,7 @@ class SQLiteStore:
         *,
         replay_cache_key: str | None = None,
     ) -> None:
-        async with self._lock:
-            conn = self._require_conn()
+        async with self._tx() as conn:
             now = datetime.now(timezone.utc).isoformat()
             created_at = state.created_at.isoformat()
             updated_at = now
@@ -217,7 +232,6 @@ class SQLiteStore:
             )
             for node_id, node_state in state.node_states.items():
                 await self._upsert_node_row(conn, state.run_id, node_id, node_state, updated_at)
-            await conn.commit()
 
     async def _upsert_node_row(
         self,
@@ -283,8 +297,7 @@ class SQLiteStore:
         final_output: str | None | object = _UNSET,
         served_from_replay: bool | None = None,
     ) -> None:
-        async with self._lock:
-            conn = self._require_conn()
+        async with self._tx() as conn:
             now = datetime.now(timezone.utc).isoformat()
             await self._upsert_node_row(conn, run_id, node_state.node_id, node_state, now)
 
@@ -311,35 +324,35 @@ class SQLiteStore:
                 f"UPDATE workflow_runs SET {', '.join(updates)} WHERE run_id = ?;",
                 params,
             )
-            await conn.commit()
 
     async def get_workflow_run(self, run_id: str) -> WorkflowRunState | None:
-        conn = self._require_conn()
-        async with conn.execute(
-            """
-            SELECT run_id, user_goal, status, selected_executor_model, graph_json,
-                   active_handoff_json, final_output, served_from_replay,
-                   created_at, updated_at
-            FROM workflow_runs
-            WHERE run_id = ?;
-            """,
-            (run_id,),
-        ) as cur:
-            run_row = await cur.fetchone()
-        if run_row is None:
-            return None
+        async with self._lock:
+            conn = self._require_conn()
+            async with conn.execute(
+                """
+                SELECT run_id, user_goal, status, selected_executor_model, graph_json,
+                       active_handoff_json, final_output, served_from_replay,
+                       created_at, updated_at
+                FROM workflow_runs
+                WHERE run_id = ?;
+                """,
+                (run_id,),
+            ) as cur:
+                run_row = await cur.fetchone()
+            if run_row is None:
+                return None
 
-        async with conn.execute(
-            """
-            SELECT node_id, status, raw_output, verified_output, verification_json,
-                   handoff_packet_json, user_handoff_input, retries_used,
-                   latency_ms, error_message
-            FROM workflow_nodes
-            WHERE run_id = ?;
-            """,
-            (run_id,),
-        ) as cur:
-            node_rows = await cur.fetchall()
+            async with conn.execute(
+                """
+                SELECT node_id, status, raw_output, verified_output, verification_json,
+                       handoff_packet_json, user_handoff_input, retries_used,
+                       latency_ms, error_message
+                FROM workflow_nodes
+                WHERE run_id = ?;
+                """,
+                (run_id,),
+            ) as cur:
+                node_rows = await cur.fetchall()
 
         node_states: dict[str, NodeExecutionState] = {}
         for nr in node_rows:
@@ -386,10 +399,11 @@ class SQLiteStore:
         )
 
     async def get_workflow_replay_cache_key(self, run_id: str) -> str | None:
-        conn = self._require_conn()
-        async with conn.execute(
-            "SELECT replay_cache_key FROM workflow_runs WHERE run_id = ?;",
-            (run_id,),
-        ) as cur:
-            row = await cur.fetchone()
+        async with self._lock:
+            conn = self._require_conn()
+            async with conn.execute(
+                "SELECT replay_cache_key FROM workflow_runs WHERE run_id = ?;",
+                (run_id,),
+            ) as cur:
+                row = await cur.fetchone()
         return str(row["replay_cache_key"]) if row and row["replay_cache_key"] else None

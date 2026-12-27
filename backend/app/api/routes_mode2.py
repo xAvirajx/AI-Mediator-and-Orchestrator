@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.sse import EventSourceResponse, format_sse_event
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.types import Receive, Scope, Send
 
 from backend.app.config import get_settings
 from backend.app.mode2.planner import plan_dag, validate_dag_plan
@@ -19,8 +20,10 @@ from backend.app.mode2.registry import (
 )
 from backend.app.mode2.runner import (
     create_initial_run_state,
+    reconcile_stranded_nodes,
     resume_workflow_node_stream,
     run_workflow_stream,
+    sanitize_error_message,
 )
 from backend.app.router.providers import validate_model_id
 from backend.app.schemas import DAGPlan
@@ -32,12 +35,28 @@ DEFAULT_MODE2_FIXTURE_ID = "mode2_mvp_stack_plan"
 _run_locks: dict[str, asyncio.Lock] = {}
 
 
+_SENSITIVE_MCP_KEYS = frozenset({"headers", "env"})
+
+
 def _get_run_lock(run_id: str) -> asyncio.Lock:
     lock = _run_locks.get(run_id)
     if lock is None:
         lock = asyncio.Lock()
         _run_locks[run_id] = lock
     return lock
+
+
+class _LockedSSE(EventSourceResponse):
+    def __init__(self, content: AsyncIterator[bytes], lock: asyncio.Lock) -> None:
+        super().__init__(content)
+        self._lock = lock
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            if self._lock.locked():
+                self._lock.release()
 
 
 class Mode2PlanRequest(BaseModel):
@@ -74,7 +93,14 @@ async def list_tools() -> dict[str, Any]:
     return {
         "local_executable": [e.model_dump(mode="json") for e in local_executable],
         "external_closed": [e.model_dump(mode="json") for e in external_closed],
-        "mcp_servers": [s.model_dump(mode="json") for s in mcp_servers],
+        "mcp_servers": [
+            {
+                k: v
+                for k, v in s.model_dump(mode="json").items()
+                if k not in _SENSITIVE_MCP_KEYS
+            }
+            for s in mcp_servers
+        ],
     }
 
 
@@ -160,45 +186,55 @@ async def stream_mode2_run(
     request: Request,
 ) -> EventSourceResponse:
     store: SQLiteStore = request.app.state.sqlite_store
-    state = await store.get_workflow_run(run_id)
-    if state is None:
-        raise HTTPException(status_code=404, detail=f"Workflow run not found: {run_id}")
-
     lock = _get_run_lock(run_id)
     if lock.locked():
         raise HTTPException(
             status_code=409,
             detail=f"Workflow run '{run_id}' already has an active stream.",
         )
+    await lock.acquire()
+
+    try:
+        state = await store.get_workflow_run(run_id)
+        if state is None:
+            raise HTTPException(status_code=404, detail=f"Workflow run not found: {run_id}")
+        if body.replay_mode and not state.served_from_replay:
+            raise HTTPException(
+                status_code=409,
+                detail="replay_mode is not allowed on a live run.",
+            )
+    except BaseException:
+        if lock.locked():
+            lock.release()
+        raise
 
     settings = get_settings()
 
     async def _event_stream() -> AsyncIterator[bytes]:
-        async with lock:
-            try:
-                async for event_name, payload in run_workflow_stream(
-                    run_id=run_id,
-                    store=store,
-                    replay_mode=body.replay_mode,
-                    settings=settings,
-                ):
-                    yield format_sse_event(
-                        event=event_name,
-                        data_str=json.dumps(payload),
-                    )
-            except Exception as exc:
+        try:
+            async for event_name, payload in run_workflow_stream(
+                run_id=run_id,
+                store=store,
+                replay_mode=body.replay_mode,
+                settings=settings,
+            ):
                 yield format_sse_event(
-                    event="run_error",
-                    data_str=json.dumps(
-                        {
-                            "run_id": run_id,
-                            "error_type": type(exc).__name__,
-                            "message": str(exc),
-                        }
-                    ),
+                    event=event_name,
+                    data_str=json.dumps(payload),
                 )
+        except Exception as exc:
+            yield format_sse_event(
+                event="run_error",
+                data_str=json.dumps(
+                    {
+                        "run_id": run_id,
+                        "error_type": type(exc).__name__,
+                        "message": sanitize_error_message(exc),
+                    }
+                ),
+            )
 
-    return EventSourceResponse(_event_stream())
+    return _LockedSSE(_event_stream(), lock)
 
 
 @router.post("/mode2/runs/{run_id}/nodes/{node_id}/resume")
@@ -209,66 +245,79 @@ async def resume_mode2_node(
     request: Request,
 ) -> EventSourceResponse:
     store: SQLiteStore = request.app.state.sqlite_store
-    state = await store.get_workflow_run(run_id)
-    if state is None:
-        raise HTTPException(status_code=404, detail=f"Workflow run not found: {run_id}")
-
-    node_state = state.node_states.get(node_id)
-    if node_state is None:
-        raise HTTPException(status_code=404, detail=f"Workflow node not found: {node_id}")
-
-    active = state.active_handoff
-    if (
-        node_state.status != "AWAITING_HANDOFF"
-        or active is None
-        or active.node_id != node_id
-        or active.interrupt_id != body.interrupt_id
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "interrupt_id conflict: node is not awaiting handoff with "
-                f"interrupt_id '{body.interrupt_id}'."
-            ),
-        )
-
     lock = _get_run_lock(run_id)
     if lock.locked():
         raise HTTPException(
             status_code=409,
             detail=f"Workflow run '{run_id}' already has an active resume stream.",
         )
+    await lock.acquire()
+
+    try:
+        state = await store.get_workflow_run(run_id)
+        if state is None:
+            raise HTTPException(status_code=404, detail=f"Workflow run not found: {run_id}")
+
+        if body.replay_mode and not state.served_from_replay:
+            raise HTTPException(
+                status_code=409,
+                detail="replay_mode is not allowed on a live run.",
+            )
+
+        await reconcile_stranded_nodes(state, store)
+
+        node_state = state.node_states.get(node_id)
+        if node_state is None:
+            raise HTTPException(status_code=404, detail=f"Workflow node not found: {node_id}")
+
+        active = state.active_handoff
+        if (
+            node_state.status != "AWAITING_HANDOFF"
+            or active is None
+            or active.node_id != node_id
+            or active.interrupt_id != body.interrupt_id
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "interrupt_id conflict: node is not awaiting handoff with "
+                    f"interrupt_id '{body.interrupt_id}'."
+                ),
+            )
+    except BaseException:
+        if lock.locked():
+            lock.release()
+        raise
 
     settings = get_settings()
 
     async def _event_stream() -> AsyncIterator[bytes]:
-        async with lock:
-            try:
-                async for event_name, payload in resume_workflow_node_stream(
-                    run_id=run_id,
-                    node_id=node_id,
-                    interrupt_id=body.interrupt_id,
-                    content=body.content,
-                    force_accept=body.force_accept,
-                    store=store,
-                    replay_mode=body.replay_mode,
-                    settings=settings,
-                ):
-                    yield format_sse_event(
-                        event=event_name,
-                        data_str=json.dumps(payload),
-                    )
-            except Exception as exc:
+        try:
+            async for event_name, payload in resume_workflow_node_stream(
+                run_id=run_id,
+                node_id=node_id,
+                interrupt_id=body.interrupt_id,
+                content=body.content,
+                force_accept=body.force_accept,
+                store=store,
+                replay_mode=body.replay_mode,
+                settings=settings,
+            ):
                 yield format_sse_event(
-                    event="run_error",
-                    data_str=json.dumps(
-                        {
-                            "run_id": run_id,
-                            "node_id": node_id,
-                            "error_type": type(exc).__name__,
-                            "message": str(exc),
-                        }
-                    ),
+                    event=event_name,
+                    data_str=json.dumps(payload),
                 )
+        except Exception as exc:
+            yield format_sse_event(
+                event="run_error",
+                data_str=json.dumps(
+                    {
+                        "run_id": run_id,
+                        "node_id": node_id,
+                        "error_type": type(exc).__name__,
+                        "message": sanitize_error_message(exc),
+                    }
+                ),
+            )
 
-    return EventSourceResponse(_event_stream())
+    return _LockedSSE(_event_stream(), lock)
