@@ -14,6 +14,7 @@ from backend.app.config import Settings, get_settings
 from backend.app.router.providers import (
     OPENROUTER_TERMINAL_FALLBACK,
     create_model,
+    infer_provider_and_family,
     is_provider_configured,
     validate_model_id,
 )
@@ -51,6 +52,25 @@ def get_executor_chain(preferred_model: str | None = None) -> list[str]:
         if model_id not in chain:
             chain.append(model_id)
     return chain
+
+
+def get_verifier_chain(executor_family: str) -> list[str]:
+    exec_fam = executor_family.strip().lower()
+    candidates = [
+        "google:gemma-4-31b-it",
+        "google:gemini-3.5-flash-lite",
+        "nim:qwen/qwen4-35b-a3b",
+        "nim:nvidia/nemotron-3-ultra-550b-a55b",
+        "groq:openai/gpt-oss-120b",
+        "openrouter:z-ai/glm-5.3:free",
+        OPENROUTER_TERMINAL_FALLBACK,
+        "ollama:gemma4:12b",
+    ]
+    return [mid for mid in candidates if infer_provider_and_family(mid)[1].lower() != exec_fam]
+
+
+def get_fixer_chain(preferred_model: str | None = None) -> list[str]:
+    return get_executor_chain(preferred_model)
 
 
 def build_fallback_capability(*fallback_models: Model | str) -> ModelFallback:

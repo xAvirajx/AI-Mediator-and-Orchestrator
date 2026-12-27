@@ -1,17 +1,29 @@
 import { useRef, useState } from 'react'
 import { streamMode1Mediate } from '../api/sseClient'
 import type { IntentSpec, MediatorResult } from '../types/contracts'
+import { DiffInspector } from './DiffInspector'
 
 interface Mode1WorkspaceProps {
   selectedModel: string
   replayMode: boolean
 }
 
-type StageKey = 'idle' | 'narrowing' | 'executing' | 'complete' | 'error'
+type StageKey =
+  | 'idle'
+  | 'narrowing'
+  | 'executing'
+  | 'verifying_deterministic'
+  | 'verifying_semantic'
+  | 'fixing'
+  | 'complete'
+  | 'error'
 
 const STAGES: { key: Exclude<StageKey, 'idle' | 'error'>; label: string }[] = [
   { key: 'narrowing', label: 'narrowing' },
   { key: 'executing', label: 'executing' },
+  { key: 'verifying_deterministic', label: 'det/monty' },
+  { key: 'verifying_semantic', label: 'verifier' },
+  { key: 'fixing', label: 'fixing' },
   { key: 'complete', label: 'complete' },
 ]
 
@@ -29,7 +41,12 @@ export function Mode1Workspace({ selectedModel, replayMode }: Mode1WorkspaceProp
   const [copied, setCopied] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
 
-  const isRunning = stage === 'narrowing' || stage === 'executing'
+  const isRunning =
+    stage === 'narrowing' ||
+    stage === 'executing' ||
+    stage === 'verifying_deterministic' ||
+    stage === 'verifying_semantic' ||
+    stage === 'fixing'
 
   const handleRun = async () => {
     const trimmed = prompt.trim()
@@ -53,6 +70,7 @@ export function Mode1Workspace({ selectedModel, replayMode }: Mode1WorkspaceProp
         {
           prompt: trimmed,
           executor_model: selectedModel,
+          max_repairs: 2,
           replay_mode: replayMode,
           replay_fixture_id: replayMode ? 'mode1_bare_stub' : undefined,
         },
@@ -64,6 +82,9 @@ export function Mode1Workspace({ selectedModel, replayMode }: Mode1WorkspaceProp
             if (
               data.stage === 'narrowing' ||
               data.stage === 'executing' ||
+              data.stage === 'verifying_deterministic' ||
+              data.stage === 'verifying_semantic' ||
+              data.stage === 'fixing' ||
               data.stage === 'complete'
             ) {
               setStage(data.stage)
@@ -103,14 +124,7 @@ export function Mode1Workspace({ selectedModel, replayMode }: Mode1WorkspaceProp
     window.setTimeout(() => setCopied(false), 1500)
   }
 
-  const stageIndex =
-    stage === 'narrowing'
-      ? 0
-      : stage === 'executing'
-        ? 1
-        : stage === 'complete'
-          ? 2
-          : -1
+  const stageIndex = STAGES.findIndex((item) => item.key === stage)
 
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-4 py-6 sm:px-6">
@@ -261,14 +275,30 @@ export function Mode1Workspace({ selectedModel, replayMode }: Mode1WorkspaceProp
       {/* Streamed Output */}
       <section className="flex min-h-[220px] flex-1 flex-col rounded-lg border border-[#262F3D] bg-[#12161C]">
         <div className="flex items-center justify-between border-b border-[#262F3D] px-4 py-2.5">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-[11px] uppercase tracking-wider text-[#9AA4B2]">
               Output Stream
             </span>
             {result && (
-              <span className="rounded border border-[#262F3D] bg-[#1B212B] px-1.5 py-0.5 font-mono text-[10px] text-[#9AA4B2]">
-                family: {result.executor_family}
-              </span>
+              <>
+                <span className="rounded border border-[#262F3D] bg-[#1B212B] px-1.5 py-0.5 font-mono text-[10px] text-[#9AA4B2]">
+                  {result.executor_family} → {result.final_report.verifier_family}
+                </span>
+                <span
+                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                    result.final_report.deterministic_passed
+                      ? 'border-[#10B981]/50 bg-[#10B981]/15 text-[#10B981]'
+                      : 'border-[#EF4444]/50 bg-[#EF4444]/15 text-[#EF4444]'
+                  }`}
+                >
+                  {result.final_report.deterministic_passed ? 'DET PASS' : 'DET FAIL'}
+                </span>
+                {result.rollback_triggered && (
+                  <span className="rounded border border-[#F59E0B]/60 bg-[#F59E0B]/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#F59E0B]">
+                    ROLLBACK
+                  </span>
+                )}
+              </>
             )}
             {servedFromReplay && (
               <span className="rounded border border-[#F59E0B]/50 bg-[#F59E0B]/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#F59E0B]">
@@ -294,11 +324,13 @@ export function Mode1Workspace({ selectedModel, replayMode }: Mode1WorkspaceProp
             </pre>
           ) : (
             <p className="text-xs text-[#667085]">
-              Submit a prompt (or enable Replay Mode) to stream Intent Narrower → Primary Executor.
+              Submit a prompt (or enable Replay Mode) to stream Intent Narrower → Primary Executor → Verification.
             </p>
           )}
         </div>
       </section>
+
+      {result && <DiffInspector result={result} />}
     </main>
   )
 }

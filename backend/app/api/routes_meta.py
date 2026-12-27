@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Query, Request
 
 from backend.app.config import get_settings
+from backend.app.mode1.deterministic import is_monty_ready
 from backend.app.router.providers import list_model_catalog, refresh_openrouter_models
 from backend.app.storage.sqlite_store import SQLiteStore
 
@@ -23,7 +24,7 @@ async def health(request: Request) -> dict[str, Any]:
     return {
         "status": "ok",
         "providers_configured": settings.configured_providers(),
-        "monty_ready": False,
+        "monty_ready": is_monty_ready(),
         "sqlite_wal": store.wal_enabled,
         "replay_fixtures_count": count,
     }

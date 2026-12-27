@@ -133,7 +133,7 @@ async def test_health_and_models_endpoints() -> None:
             data = health.json()
             assert data["status"] == "ok"
             assert data["sqlite_wal"] is True
-            assert data["monty_ready"] is False
+            assert data["monty_ready"] is True
             assert data["replay_fixtures_count"] >= 1
 
             models_resp = await client.get("/api/v1/models")

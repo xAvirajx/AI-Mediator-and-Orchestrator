@@ -8,7 +8,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.config import get_settings
-from backend.app.mode1.mediator import run_mode1_bare_stream
+from backend.app.mode1.mediator import run_mode1_stream
 from backend.app.storage.replay import play_mode1_replay_stream
 from backend.app.storage.sqlite_store import SQLiteStore
 
@@ -20,7 +20,7 @@ class Mode1MediateRequest(BaseModel):
 
     prompt: str = Field(..., min_length=1, max_length=20000)
     executor_model: str | None = None
-    max_repairs: Literal[1, 2] = 1
+    max_repairs: Literal[1, 2] = 2
     replay_mode: bool = False
     replay_fixture_id: str | None = None
 
@@ -42,9 +42,10 @@ async def mediate_mode1(
                 executor_model_override=body.executor_model,
             )
         else:
-            source = run_mode1_bare_stream(
+            source = run_mode1_stream(
                 body.prompt,
                 executor_model=body.executor_model,
+                max_repairs=body.max_repairs,
                 settings=settings,
             )
         async for event_name, payload in source:
