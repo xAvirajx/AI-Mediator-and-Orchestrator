@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: ai-mediator-orchestrator
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: NVIDIA_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: EXA_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: SQLITE_DB_PATH
+        value: /app/backend/data/mediator.db
+      - key: REPLAY_FIXTURES_DIR
+        value: /app/backend/data/replay_fixtures
+      - key: OLLAMA_ENABLED
+        value: "false"
