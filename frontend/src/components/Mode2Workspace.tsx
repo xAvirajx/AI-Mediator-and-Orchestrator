@@ -12,6 +12,7 @@ import {
 import dagre from '@dagrejs/dagre'
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
+  approveConnectorAndResume,
   fetchToolsRegistry,
   getWorkflowRun,
   postMode2Plan,
@@ -29,7 +30,7 @@ import type {
   WorkflowRunState,
 } from '../types/contracts'
 import { DAGNodeCard, type DAGCardNode } from './DAGNodeCard'
-import { HandoffDrawer } from './HandoffDrawer'
+import { HandoffDrawer, type ApproveConnectorSubmission } from './HandoffDrawer'
 
 // React Flow v13 rule: memoize nodeTypes at module scope.
 const nodeTypes = {
@@ -224,6 +225,7 @@ export function Mode2Workspace({
   const [error, setError] = useState<string | null>(null)
   const [replayNotice, setReplayNotice] = useState<string | null>(null)
   const [handoffWarning, setHandoffWarning] = useState<string | null>(null)
+  const [connectorNotice, setConnectorNotice] = useState<string | null>(null)
   const [runState, setRunState] = useState<WorkflowRunState | null>(null)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [nodes, setNodes] = useState<DAGCardNode[]>([])
@@ -274,6 +276,7 @@ export function Mode2Workspace({
       setError(null)
       setReplayNotice(null)
       setHandoffWarning(null)
+      setConnectorNotice(null)
       setRunState(null)
       setSelectedNodeId(null)
       setNodes([])
@@ -556,6 +559,21 @@ export function Mode2Workspace({
         }
       })
     },
+    onConnectorExecuted: (data: {
+      run_id: string
+      node_id: string
+      connector_type: string
+      action: string
+      endpoint: string
+      protocol_version?: string | null
+      include_instructions: false
+      byte_length: number
+    }) => {
+      const proto = data.protocol_version ? ` · MCP ${data.protocol_version}` : ''
+      setConnectorNotice(
+        `Approved ${data.connector_type} (${data.action}) completed${proto} · ${data.byte_length} bytes · include_instructions=false`,
+      )
+    },
     onRunFinished: (finalState: WorkflowRunState) => {
       setHandoffWarning(null)
       setRunState(finalState)
@@ -586,6 +604,7 @@ export function Mode2Workspace({
       setError(null)
       setReplayNotice(null)
       setHandoffWarning(null)
+      setConnectorNotice(null)
       setRunState(null)
       setSelectedNodeId(null)
       setShowRegistry(false)
@@ -709,6 +728,46 @@ export function Mode2Workspace({
     } catch (err) {
       if ((err as { name?: string }).name === 'AbortError') return
       setError(err instanceof Error ? err.message : 'Could not resume step.')
+    } finally {
+      setValidatingHandoff(false)
+    }
+  }
+
+  const handleApproveConnector = async (submission: ApproveConnectorSubmission) => {
+    if (!runState || !activeHandoff || validatingHandoff) return
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+
+    setValidatingHandoff(true)
+    setError(null)
+    setHandoffWarning(null)
+    try {
+      await approveConnectorAndResume(
+        runState.run_id,
+        activeHandoff.node_id,
+        {
+          approved: true,
+          connector_type: submission.connectorType,
+          action: submission.action,
+          payload: submission.payload,
+          interrupt_id: activeHandoff.interrupt_id,
+          force_accept: submission.forceAccept ?? false,
+          replay_mode: replayMode || runState.served_from_replay,
+        },
+        {
+          token: submission.token,
+          url: submission.url,
+        },
+        buildSSEHandlers(),
+        controller.signal,
+        replayMode || runState.served_from_replay ? null : activeByok,
+      )
+    } catch (err) {
+      if ((err as { name?: string }).name === 'AbortError') return
+      setHandoffWarning(
+        err instanceof Error ? err.message : 'Official connector execution failed.',
+      )
     } finally {
       setValidatingHandoff(false)
     }
@@ -1256,6 +1315,19 @@ export function Mode2Workspace({
           </div>
         )}
 
+        {connectorNotice && (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-accent/35 bg-accent/10 px-4 py-1.5 font-mono text-[10px] text-accent">
+            <span className="truncate">{connectorNotice}</span>
+            <button
+              type="button"
+              onClick={() => setConnectorNotice(null)}
+              className="shrink-0 text-ink-secondary hover:text-ink"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {/* Full-Height Canvas Stage */}
         <div ref={canvasWrapperRef} className="relative h-full min-h-0 w-full flex-1">
           {plan ? (
@@ -1310,8 +1382,11 @@ export function Mode2Workspace({
               handoff={activeHandoff}
               validating={validatingHandoff}
               warningMessage={handoffWarning}
+              replayMode={replayMode || Boolean(runState?.served_from_replay)}
               onClose={() => setDrawerDismissed(true)}
+              onClearWarning={() => setHandoffWarning(null)}
               onResume={handleResume}
+              onApproveConnector={handleApproveConnector}
             />
           </div>
         )}

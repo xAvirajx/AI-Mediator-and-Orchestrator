@@ -2,12 +2,15 @@ import type {
   ByokProviderInfo,
   ByokStoredEntry,
   ByokTestResponse,
+  ConnectorType,
   HealthResponse,
   HandoffPacket,
   IntentSpec,
+  McpDiscoverResponse,
   MediatorResult,
   Mode1MediateRequest,
   Mode1SSEHandlers,
+  Mode2ApproveConnectorRequest,
   Mode2PlanRequest,
   Mode2PlanResponse,
   Mode2ResumeRequest,
@@ -160,6 +163,20 @@ function dispatchMode2Event(
           interrupt_id: string
           message: string
           verification_report: VerificationReport
+        },
+      )
+      break
+    case 'connector_executed':
+      handlers.onConnectorExecuted?.(
+        parsed as {
+          run_id: string
+          node_id: string
+          connector_type: ConnectorType
+          action: string
+          endpoint: string
+          protocol_version?: string | null
+          include_instructions: false
+          byte_length: number
         },
       )
       break
@@ -317,6 +334,63 @@ export async function resumeWorkflowNode(
   }
   const res = await fetch(
     `/api/v1/mode2/runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/resume`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal,
+    },
+  )
+  await consumeSSEStream(res, (eventName, parsed) => {
+    dispatchMode2Event(eventName, parsed, handlers)
+  })
+}
+
+export async function discoverMcpTools(params: {
+  url: string
+  token?: string
+  signal?: AbortSignal
+}): Promise<McpDiscoverResponse> {
+  const headers: Record<string, string> = {
+    'X-Connector-Type': 'custom_mcp',
+    'X-Connector-URL': params.url.trim(),
+  }
+  if (params.token?.trim()) {
+    headers['X-Connector-Token'] = params.token.trim()
+  }
+  const res = await fetch('/api/v1/mode2/connectors/discover-mcp', {
+    method: 'POST',
+    headers,
+    signal: params.signal,
+  })
+  if (!res.ok) {
+    throw new Error(await extractErrorDetail(res))
+  }
+  return res.json() as Promise<McpDiscoverResponse>
+}
+
+export async function approveConnectorAndResume(
+  runId: string,
+  nodeId: string,
+  body: Mode2ApproveConnectorRequest,
+  credentials: { token?: string; url?: string },
+  handlers: Mode2SSEHandlers,
+  signal?: AbortSignal,
+  byok?: ByokStoredEntry | null,
+): Promise<void> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Connector-Type': body.connector_type,
+    ...(body.replay_mode ? {} : toByokHeaders(byok)),
+  }
+  if (credentials.token?.trim()) {
+    headers['X-Connector-Token'] = credentials.token.trim()
+  }
+  if (body.connector_type === 'custom_mcp' && credentials.url?.trim()) {
+    headers['X-Connector-URL'] = credentials.url.trim()
+  }
+  const res = await fetch(
+    `/api/v1/mode2/runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/approve-connector`,
     {
       method: 'POST',
       headers,

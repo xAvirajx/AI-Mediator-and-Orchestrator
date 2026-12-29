@@ -290,6 +290,31 @@ export interface Mode2PlanResponse {
   state: WorkflowRunState
 }
 
+export type ConnectorType = 'github_api' | 'notion_api' | 'custom_mcp'
+
+export interface McpToolInfo {
+  name: string
+  description: string
+  input_schema: Record<string, unknown>
+}
+
+export interface McpDiscoverResponse {
+  endpoint: string
+  protocol_version: string
+  include_instructions: false
+  tools: McpToolInfo[]
+}
+
+export interface Mode2ApproveConnectorRequest {
+  approved: boolean
+  connector_type: ConnectorType
+  action: string
+  payload: Record<string, unknown>
+  interrupt_id?: string
+  force_accept?: boolean
+  replay_mode?: boolean
+}
+
 export interface Mode2ResumeRequest {
   interrupt_id: string
   content: string
@@ -338,6 +363,16 @@ export interface Mode2SSEHandlers {
     interrupt_id: string
     message: string
     verification_report: VerificationReport
+  }) => void
+  onConnectorExecuted?: (data: {
+    run_id: string
+    node_id: string
+    connector_type: ConnectorType
+    action: string
+    endpoint: string
+    protocol_version?: string | null
+    include_instructions: false
+    byte_length: number
   }) => void
   onRunFinished?: (data: WorkflowRunState) => void
   onRunError?: (data: {

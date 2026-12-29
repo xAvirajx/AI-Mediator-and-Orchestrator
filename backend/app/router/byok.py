@@ -44,7 +44,8 @@ _FORBIDDEN_QUERY_KEY_PARAMS = frozenset(
 
 _BEARER_TOKEN_RE = re.compile(r"Bearer\s+[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE)
 _SECRET_KEY_RE = re.compile(
-    r"\b(?:sk-or-|sk-ant-|sk-|xai-|pplx-|gsk_|nvapi-|tvly-|ghp_|gho_|xoxb-|xoxp-)[A-Za-z0-9\-._]{6,}"
+    r"\b(?:sk-or-|sk-ant-|sk-|xai-|pplx-|gsk_|nvapi-|tvly-|ghp_|gho_|github_pat_|ntn_|xoxb-|xoxp-)"
+    r"[A-Za-z0-9\-._]{6,}"
     r"|\bAIza[0-9A-Za-z\-_]{12,}"
 )
 _SECRET_HEADER_RE = re.compile(

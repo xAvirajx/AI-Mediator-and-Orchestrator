@@ -900,6 +900,7 @@ async def resume_workflow_node_stream(
     fixer_model_override: Model | None = None,
     executor_family_override: str | None = None,
     extra_secrets: list[str] | None = None,
+    persist_raw_on_pending: bool = True,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     state = await store.get_workflow_run(run_id)
     if state is None:
@@ -944,8 +945,9 @@ async def resume_workflow_node_stream(
         return
 
     t0 = time.perf_counter()
-    node_state.user_handoff_input = content
-    node_state.raw_output = content
+    if persist_raw_on_pending:
+        node_state.user_handoff_input = content
+        node_state.raw_output = content
     node_state.status = "VERIFYING"
     await store.update_workflow_node(state.run_id, node_state, run_status="RUNNING")
     yield (
@@ -1031,6 +1033,9 @@ async def resume_workflow_node_stream(
         normalized = det_result.cleaned_text
 
     node_state.verified_output = normalized
+    if persist_raw_on_pending:
+        node_state.user_handoff_input = content
+        node_state.raw_output = content
     node_state.verification_report = report
     node_state.status = "COMPLETED"
     node_state.latency_ms += int((time.perf_counter() - t0) * 1000)
@@ -1071,5 +1076,136 @@ async def resume_workflow_node_stream(
         fixer_model_override=fixer_model_override,
         executor_family_override=executor_family_override,
         extra_secrets=extra_secrets,
+    ):
+        yield ev
+
+
+async def approve_connector_and_resume_stream(
+    *,
+    run_id: str,
+    node_id: str,
+    interrupt_id: str | None,
+    connector_ctx: Any,
+    action: str,
+    payload: dict[str, Any],
+    force_accept: bool,
+    store: SQLiteStore,
+    settings: Settings | None = None,
+    executor_model_override: Model | None = None,
+    verifier_model_override: Model | None = None,
+    verifier_model_id: str | None = None,
+    fixer_model_override: Model | None = None,
+    executor_family_override: str | None = None,
+    extra_secrets: list[str] | None = None,
+) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+    """Execute one approved official MCP/API call, verify via Inbound Gate, and resume."""
+    from backend.app.mode2.connectors import execute_approved_connector, scrub_connector_secret
+
+    state = await store.get_workflow_run(run_id)
+    if state is None:
+        yield (
+            "run_error",
+            {"run_id": run_id, "error_type": "NotFound", "message": "Workflow run not found."},
+        )
+        return
+
+    await reconcile_stranded_nodes(state, store)
+
+    active = state.active_handoff
+    node_state = state.node_states.get(node_id)
+    if (
+        node_state is None
+        or node_state.status != "AWAITING_HANDOFF"
+        or active is None
+        or active.node_id != node_id
+        or (interrupt_id is not None and active.interrupt_id != interrupt_id)
+    ):
+        yield (
+            "run_error",
+            {
+                "run_id": run_id,
+                "node_id": node_id,
+                "error_type": "InterruptConflict",
+                "message": "Node is not awaiting handoff with the active interrupt.",
+            },
+        )
+        return
+
+    combined_secrets = [*(extra_secrets or []), *connector_ctx.extra_secrets]
+    try:
+        conn_result = await execute_approved_connector(
+            connector_ctx,
+            action=action,
+            payload=payload,
+        )
+    except Exception as exc:
+        safe_err = sanitize_error_message(exc, extra_secrets=combined_secrets)
+        yield (
+            "handoff_validation_warning",
+            {
+                "run_id": run_id,
+                "node_id": node_id,
+                "interrupt_id": active.interrupt_id,
+                "message": f"Official connector call failed: {safe_err}",
+                "verification_report": VerificationReport(
+                    verifier_model="connector-execution-guard",
+                    verifier_family="deterministic",
+                    passed=False,
+                    overall_score=0.0,
+                    deterministic_passed=False,
+                    monty_sandbox_status="not_applicable",
+                    constraint_results={"connector_execution": "FAIL"},
+                    issues=[
+                        VerificationIssue(
+                            issue_id="CONN-ERR-1",
+                            category="constraint_violation",
+                            severity="blocking",
+                            source="deterministic_python",
+                            quote_span=action[:120],
+                            explanation=safe_err[:500],
+                            fix_instruction=(
+                                "Check token, URL, or parameters and retry, or switch to manual."
+                            ),
+                        )
+                    ],
+                ).model_dump(mode="json"),
+            },
+        )
+        return
+
+    safe_output = scrub_connector_secret(
+        str(conn_result.get("output") or ""),
+        token=connector_ctx.token,
+    )
+    yield (
+        "connector_executed",
+        {
+            "run_id": run_id,
+            "node_id": node_id,
+            "connector_type": conn_result.get("connector_type"),
+            "action": conn_result.get("action"),
+            "endpoint": conn_result.get("endpoint"),
+            "protocol_version": conn_result.get("protocol_version"),
+            "include_instructions": False,
+            "byte_length": len(safe_output.encode("utf-8")),
+        },
+    )
+
+    async for ev in resume_workflow_node_stream(
+        run_id=run_id,
+        node_id=node_id,
+        interrupt_id=active.interrupt_id,
+        content=safe_output,
+        force_accept=force_accept,
+        store=store,
+        replay_mode=False,
+        settings=settings,
+        executor_model_override=executor_model_override,
+        verifier_model_override=verifier_model_override,
+        verifier_model_id=verifier_model_id,
+        fixer_model_override=fixer_model_override,
+        executor_family_override=executor_family_override,
+        extra_secrets=combined_secrets,
+        persist_raw_on_pending=False,
     ):
         yield ev

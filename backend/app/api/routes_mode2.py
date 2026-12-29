@@ -18,6 +18,12 @@ from pydantic_ai.exceptions import (
 from starlette.types import Receive, Scope, Send
 
 from backend.app.config import get_settings
+from backend.app.mode2.connectors import (
+    NO_STORE_HEADERS,
+    ConnectorType,
+    discover_mcp_tools,
+    extract_connector_context,
+)
 from backend.app.mode2.planner import plan_dag, validate_dag_plan
 from backend.app.mode2.registry import (
     load_mcp_servers,
@@ -26,6 +32,7 @@ from backend.app.mode2.registry import (
     split_registry_entries,
 )
 from backend.app.mode2.runner import (
+    approve_connector_and_resume_stream,
     create_initial_run_state,
     reconcile_stranded_nodes,
     resume_workflow_node_stream,
@@ -98,6 +105,18 @@ class Mode2ResumeRequest(BaseModel):
 
     interrupt_id: str = Field(..., min_length=3, max_length=80)
     content: str = Field(default="", max_length=50000)
+    force_accept: bool = False
+    replay_mode: bool = False
+
+
+class Mode2ApproveConnectorRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    approved: bool
+    connector_type: ConnectorType
+    action: str = Field(..., min_length=1, max_length=120)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    interrupt_id: str | None = Field(default=None, min_length=3, max_length=80)
     force_accept: bool = False
     replay_mode: bool = False
 
@@ -429,3 +448,161 @@ async def resume_mode2_node(
             )
 
     return _LockedSSE(_event_stream(), lock, headers=sse_headers)
+
+
+@router.post("/mode2/connectors/discover-mcp")
+async def discover_mode2_mcp_tools(
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    ctx = await extract_connector_context(request, expected_type="custom_mcp")
+    if not ctx.url:
+        raise HTTPException(
+            status_code=400,
+            detail="X-Connector-URL header is required for custom_mcp.",
+            headers=NO_STORE_HEADERS,
+        )
+    try:
+        return await discover_mcp_tools(ctx.url, token=ctx.token, prevalidated=True)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=sanitize_error_message(exc, extra_secrets=ctx.extra_secrets),
+            headers=NO_STORE_HEADERS,
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=sanitize_error_message(
+                f"Remote MCP discovery failed: {exc}",
+                extra_secrets=ctx.extra_secrets,
+            ),
+            headers=NO_STORE_HEADERS,
+        ) from exc
+
+
+@router.post("/mode2/runs/{run_id}/nodes/{node_id}/approve-connector")
+async def approve_mode2_connector_node(
+    run_id: str,
+    node_id: str,
+    body: Mode2ApproveConnectorRequest,
+    request: Request,
+    byok: ByokContext | None = Depends(extract_byok_context),
+) -> EventSourceResponse:
+    if not body.approved:
+        raise HTTPException(
+            status_code=403,
+            detail="Explicit user approval (approved: true) is required before external calls.",
+            headers=NO_STORE_HEADERS,
+        )
+
+    connector_ctx = await extract_connector_context(
+        request,
+        expected_type=body.connector_type,
+    )
+
+    store: SQLiteStore = request.app.state.sqlite_store
+    lock = _get_run_lock(run_id)
+    if lock.locked():
+        raise HTTPException(
+            status_code=409,
+            detail=f"Workflow run '{run_id}' already has an active stream.",
+            headers=NO_STORE_HEADERS,
+        )
+    await lock.acquire()
+
+    byok_model = None
+    byok_family: str | None = None
+    active_secrets = [
+        *([byok.api_key] if byok is not None else []),
+        *connector_ctx.extra_secrets,
+    ]
+
+    try:
+        state = await store.get_workflow_run(run_id)
+        if state is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Workflow run not found: {run_id}",
+                headers=NO_STORE_HEADERS,
+            )
+
+        if body.replay_mode or state.served_from_replay:
+            raise HTTPException(
+                status_code=409,
+                detail="External connectors are disabled in Offline Demo / Replay Mode.",
+                headers=NO_STORE_HEADERS,
+            )
+
+        await reconcile_stranded_nodes(state, store)
+
+        node_state = state.node_states.get(node_id)
+        if node_state is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Workflow node not found: {node_id}",
+                headers=NO_STORE_HEADERS,
+            )
+
+        active = state.active_handoff
+        if (
+            node_state.status != "AWAITING_HANDOFF"
+            or active is None
+            or active.node_id != node_id
+            or (body.interrupt_id is not None and active.interrupt_id != body.interrupt_id)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Node '{node_id}' is not paused in AWAITING_HANDOFF for this interrupt."
+                ),
+                headers=NO_STORE_HEADERS,
+            )
+
+        if byok is not None:
+            byok_ctx = byok.with_model_id(state.selected_executor_model)
+            if byok_ctx.model_id:
+                byok_model = build_byok_model(byok_ctx)
+                byok_family = infer_byok_family(byok_ctx.provider, byok_ctx.model_id)
+    except BaseException:
+        if lock.locked():
+            lock.release()
+        raise
+
+    settings = get_settings()
+
+    async def _event_stream() -> AsyncIterator[bytes]:
+        try:
+            async for event_name, payload in approve_connector_and_resume_stream(
+                run_id=run_id,
+                node_id=node_id,
+                interrupt_id=body.interrupt_id,
+                connector_ctx=connector_ctx,
+                action=body.action,
+                payload=body.payload,
+                force_accept=body.force_accept,
+                store=store,
+                settings=settings,
+                executor_model_override=byok_model,
+                executor_family_override=byok_family,
+                extra_secrets=active_secrets,
+            ):
+                yield format_sse_event(
+                    event=event_name,
+                    data_str=json.dumps(payload),
+                )
+        except Exception as exc:
+            yield format_sse_event(
+                event="run_error",
+                data_str=json.dumps(
+                    {
+                        "run_id": run_id,
+                        "node_id": node_id,
+                        "error_type": type(exc).__name__,
+                        "message": sanitize_error_message(exc, extra_secrets=active_secrets),
+                    }
+                ),
+            )
+
+    return _LockedSSE(_event_stream(), lock, headers=dict(NO_STORE_HEADERS))
