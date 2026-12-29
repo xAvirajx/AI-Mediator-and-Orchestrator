@@ -155,49 +155,49 @@ export function TutorialOverlay({
 
   if (!open) return null
 
-  const cardWidth = Math.min(CARD_WIDTH, Math.max(280, viewport.width - 32))
-  const estimatedHeight = 228
+  const cardWidth = Math.min(CARD_WIDTH, Math.max(260, viewport.width - 24))
+  const estimatedHeight = 250
   let cardLeft = (viewport.width - cardWidth) / 2
-  let cardTop = Math.max(64, (viewport.height - estimatedHeight) / 2)
+  let cardTop = Math.max(12, (viewport.height - estimatedHeight) / 2)
 
   const primary = rects[0]
   if (primary && step.placement !== 'center') {
     if (step.placement === 'bottom') {
       cardLeft = clamp(
         primary.left + primary.width / 2 - cardWidth / 2,
-        16,
-        viewport.width - cardWidth - 16,
+        12,
+        viewport.width - cardWidth - 12,
       )
       cardTop = clamp(
         primary.top + primary.height + 16,
-        16,
-        viewport.height - estimatedHeight - 16,
+        12,
+        viewport.height - estimatedHeight - 12,
       )
     } else if (step.placement === 'right') {
-      const fitsRight = primary.left + primary.width + 20 + cardWidth <= viewport.width - 16
+      const fitsRight = primary.left + primary.width + 20 + cardWidth <= viewport.width - 12
       if (fitsRight) {
         cardLeft = primary.left + primary.width + 20
         cardTop = clamp(
           primary.top + 48,
-          16,
-          viewport.height - estimatedHeight - 16,
+          12,
+          viewport.height - estimatedHeight - 12,
         )
       } else {
         cardLeft = clamp(
           viewport.width / 2 - cardWidth / 2,
-          16,
-          viewport.width - cardWidth - 16,
+          12,
+          viewport.width - cardWidth - 12,
         )
         cardTop = clamp(
-          viewport.height - estimatedHeight - 24,
-          16,
           viewport.height - estimatedHeight - 16,
+          12,
+          viewport.height - estimatedHeight - 12,
         )
       }
     }
   } else if (step.id === 'welcome' && primary) {
-    cardLeft = clamp(viewport.width / 2 - cardWidth / 2, 16, viewport.width - cardWidth - 16)
-    cardTop = clamp(primary.top + primary.height + 28, 64, viewport.height - estimatedHeight - 24)
+    cardLeft = clamp(viewport.width / 2 - cardWidth / 2, 12, viewport.width - cardWidth - 12)
+    cardTop = clamp(primary.top + primary.height + 24, 12, viewport.height - estimatedHeight - 16)
   }
 
   return (
@@ -233,7 +233,7 @@ export function TutorialOverlay({
           y="0"
           width="100%"
           height="100%"
-          fill="rgba(0, 0, 0, 0.62)"
+          style={{ fill: 'var(--overlay-scrim)' }}
           mask="url(#tutorial-spotlight-mask)"
         />
       </svg>
@@ -263,7 +263,7 @@ export function TutorialOverlay({
           top: `${cardTop}px`,
           width: `${cardWidth}px`,
         }}
-        className="fixed z-10 overflow-hidden rounded-[6px] border border-hairline-strong bg-elevated text-ink shadow-[0_16px_40px_rgba(0,0,0,0.68)]"
+        className="shadow-workbench-modal fixed z-10 max-h-[calc(100dvh-24px)] overflow-y-auto rounded-[6px] border border-hairline-strong bg-elevated text-ink"
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-2 border-b border-hairline bg-panel px-4 py-2.5">
@@ -306,7 +306,7 @@ export function TutorialOverlay({
         </div>
 
         {/* Progress dots + Footer Actions */}
-        <div className="flex items-center justify-between gap-2 border-t border-hairline bg-panel px-4 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline bg-panel px-4 py-2.5">
           <div className="flex items-center gap-1.5" aria-hidden="true">
             {TOUR_STEPS.map((s, idx) => (
               <span
@@ -322,7 +322,7 @@ export function TutorialOverlay({
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             {!isFirst && (
               <button
                 type="button"
@@ -345,7 +345,7 @@ export function TutorialOverlay({
                 <button
                   type="button"
                   onClick={() => onClose(true)}
-                  className="rounded-[5px] bg-cta px-3 py-1 text-[12px] font-semibold text-canvas transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+                  className="rounded-[5px] bg-cta px-3 py-1 text-[12px] font-semibold text-cta-ink transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
                 >
                   Start Using App
                 </button>
@@ -355,7 +355,7 @@ export function TutorialOverlay({
                 type="button"
                 onClick={() => setStepIndex((i) => Math.min(TOUR_STEPS.length - 1, i + 1))}
                 autoFocus
-                className="inline-flex items-center gap-1 rounded-[5px] bg-cta px-3 py-1 text-[12px] font-semibold text-canvas transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+                className="inline-flex items-center gap-1 rounded-[5px] bg-cta px-3 py-1 text-[12px] font-semibold text-cta-ink transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
               >
                 <span>Next</span>
               </button>

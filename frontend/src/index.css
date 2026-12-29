@@ -32,6 +32,7 @@
 
   --color-cta: #F4F4F5;
   --color-cta-hover: #FFFFFF;
+  --color-cta-ink: #09090B;
 
   --color-accent: #10B981;
   --color-accent-hover: #0EA572;
@@ -43,14 +44,72 @@
   --font-mono: "JetBrains Mono", Consolas, ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
 }
 
+:root,
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --color-canvas: #09090B;
+  --color-panel: #0F0F12;
+  --color-elevated: #16161A;
+  --color-surface-hover: #1E1E24;
+  --color-hairline: #27272A;
+  --color-hairline-strong: #3F3F46;
+
+  --color-ink: #FAFAFA;
+  --color-ink-secondary: #A1A1AA;
+  --color-ink-disabled: #71717A;
+
+  --color-cta: #F4F4F5;
+  --color-cta-hover: #FFFFFF;
+  --color-cta-ink: #09090B;
+
+  --color-accent: #10B981;
+  --color-accent-hover: #0EA572;
+  --color-warn: #F59E0B;
+  --color-warn-hover: #D98A09;
+  --color-danger: #EF4444;
+
+  --grid-dot: rgba(255, 255, 255, 0.06);
+  --overlay-scrim: rgba(0, 0, 0, 0.62);
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.65);
+  --shadow-modal: 0 16px 40px rgba(0, 0, 0, 0.68);
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --color-canvas: #FAFAFA;
+  --color-panel: #FFFFFF;
+  --color-elevated: #F4F4F5;
+  --color-surface-hover: #E4E4E7;
+  --color-hairline: #E4E4E7;
+  --color-hairline-strong: #D4D4D8;
+
+  --color-ink: #09090B;
+  --color-ink-secondary: #52525B;
+  --color-ink-disabled: #71717A;
+
+  --color-cta: #09090B;
+  --color-cta-hover: #27272A;
+  --color-cta-ink: #FFFFFF;
+
+  --color-accent: #059669;
+  --color-accent-hover: #047857;
+  --color-warn: #D97706;
+  --color-warn-hover: #B45309;
+  --color-danger: #DC2626;
+
+  --grid-dot: rgba(9, 9, 11, 0.09);
+  --overlay-scrim: rgba(9, 9, 11, 0.38);
+  --shadow-popover: 0 12px 32px rgba(9, 9, 11, 0.14);
+  --shadow-modal: 0 16px 40px rgba(9, 9, 11, 0.18);
+}
+
 @layer base {
   html,
   body {
-    color-scheme: dark;
     background-color: var(--color-canvas);
     color: var(--color-ink);
     font-family: var(--font-sans);
-    scrollbar-color: #3F3F46 transparent;
+    scrollbar-color: var(--color-hairline-strong) transparent;
   }
 
   code,
@@ -62,26 +121,79 @@
 
 .bg-workbench-grid {
   background-color: var(--color-canvas);
-  background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
   background-size: 20px 20px;
 }
 
 dialog.guide-dialog::backdrop {
-  background-color: rgba(0, 0, 0, 0.62);
+  background-color: var(--overlay-scrim);
 }
 
+/* Native View Transitions circular reveal for Light/Dark toggle */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+/* Graceful fallback when View Transitions API is unavailable */
+html.theme-transitioning,
+html.theme-transitioning *,
+html.theme-transitioning *::before,
+html.theme-transitioning *::after {
+  transition:
+    background-color 200ms ease,
+    color 200ms ease,
+    border-color 200ms ease !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.theme-transitioning,
+  html.theme-transitioning *,
+  html.theme-transitioning *::before,
+  html.theme-transitioning *::after {
+    transition: none !important;
+  }
+}
+
+/* React Flow v13 themed purely via CSS variables (no colorMode prop) */
 .react-flow {
   --xy-background-color: transparent;
-  --xy-edge-stroke: #3F3F46;
-  --xy-edge-stroke-selected: #FAFAFA;
-  --xy-controls-button-background-color: #0F0F12;
-  --xy-controls-button-background-color-hover: #1E1E24;
-  --xy-controls-button-color: #A1A1AA;
-  --xy-controls-button-color-hover: #FAFAFA;
-  --xy-controls-button-border-color: #27272A;
+  --xy-edge-stroke: var(--color-hairline-strong);
+  --xy-edge-stroke-selected: var(--color-ink);
+  --xy-controls-button-background-color: var(--color-panel);
+  --xy-controls-button-background-color-hover: var(--color-surface-hover);
+  --xy-controls-button-color: var(--color-ink-secondary);
+  --xy-controls-button-color-hover: var(--color-ink);
+  --xy-controls-button-border-color: var(--color-hairline);
   --xy-attribution-background-color: transparent;
+}
+
+.react-flow__edge.edge-auto .react-flow__edge-path {
+  stroke: var(--color-accent);
+}
+
+.react-flow__edge.edge-handoff .react-flow__edge-path {
+  stroke: var(--color-warn);
 }
 
 .react-flow__attribution {
   display: none;
+}
+
+/* Theme-aware elevation shadows */
+.shadow-workbench-popover {
+  box-shadow: var(--shadow-popover);
+}
+
+.shadow-workbench-modal {
+  box-shadow: var(--shadow-modal);
 }

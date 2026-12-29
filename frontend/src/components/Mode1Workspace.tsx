@@ -445,7 +445,7 @@ export function Mode1Workspace({
       >
         {/* Composer Heading */}
         <div className="shrink-0 border-b border-hairline px-4 py-3">
-          <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">
               <label
                 htmlFor="mode1-prompt-input"
@@ -563,7 +563,7 @@ export function Mode1Workspace({
         </div>
 
         {/* Sticky Bottom Action Bar */}
-        <div className="flex h-13 shrink-0 items-center justify-between gap-3 border-t border-hairline bg-panel px-4">
+        <div className="flex min-h-13 shrink-0 flex-wrap items-center justify-between gap-2 border-t border-hairline bg-panel px-4 py-2">
           <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-ink-secondary">
             <span className="truncate text-ink">{readableModel}</span>
             <span className="hidden font-mono text-[10px] text-ink-disabled sm:inline">
@@ -575,7 +575,7 @@ export function Mode1Workspace({
             type="button"
             onClick={() => void handleRun()}
             disabled={isRunning || !prompt.trim()}
-            className="inline-flex shrink-0 items-center gap-2 rounded-[5px] bg-cta px-3.5 py-1.5 text-[12px] font-semibold text-canvas transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex shrink-0 items-center gap-2 rounded-[5px] bg-cta px-3.5 py-1.5 text-[12px] font-semibold text-cta-ink transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <span>{isRunning ? 'Checking...' : 'Get Verified Answer'}</span>
             <svg
@@ -599,9 +599,9 @@ export function Mode1Workspace({
         {result ? (
           <div
             data-testid="telemetry-strip"
-            className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-hairline bg-panel px-4 font-mono text-[11px] tabular-nums"
+            className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline bg-panel px-4 py-1.5 font-mono text-[11px] tabular-nums lg:h-9 lg:flex-nowrap lg:overflow-x-auto lg:py-0"
           >
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 lg:shrink-0 lg:flex-nowrap">
               <span
                 className={failoverDetected ? 'text-warn' : 'text-ink'}
                 title={`${result.executor_model} → ${result.verifier_model}`}
@@ -665,14 +665,14 @@ export function Mode1Workspace({
 
         {/* Right-Pane Inspector Tabs (shown once running/finished) */}
         {hasActivity && (
-          <div className="flex h-9 shrink-0 items-stretch justify-between border-b border-hairline bg-panel/70 px-4">
-            <div role="tablist" aria-label="Answer inspection views" className="flex items-stretch gap-4">
+          <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-3 border-b border-hairline bg-panel/70 px-4">
+            <div role="tablist" aria-label="Answer inspection views" className="flex items-stretch gap-3 overflow-x-auto sm:gap-4">
               <button
                 type="button"
                 role="tab"
                 aria-selected={rightTab === 'inspect'}
                 onClick={() => setRightTab('inspect')}
-                className={`border-b-2 px-0.5 text-[12px] font-medium transition-colors duration-150 ${
+                className={`whitespace-nowrap border-b-2 px-0.5 py-2 text-[12px] font-medium transition-colors duration-150 ${
                   rightTab === 'inspect'
                     ? 'border-ink text-ink'
                     : 'border-transparent text-ink-secondary hover:text-ink'
@@ -686,7 +686,7 @@ export function Mode1Workspace({
                   role="tab"
                   aria-selected={rightTab === 'details'}
                   onClick={() => setRightTab('details')}
-                  className={`border-b-2 px-0.5 text-[12px] font-medium transition-colors duration-150 ${
+                  className={`whitespace-nowrap border-b-2 px-0.5 py-2 text-[12px] font-medium transition-colors duration-150 ${
                     rightTab === 'details'
                       ? 'border-ink text-ink'
                       : 'border-transparent text-ink-secondary hover:text-ink'
@@ -701,7 +701,7 @@ export function Mode1Workspace({
               <button
                 type="button"
                 onClick={() => void handleCopy()}
-                className="my-1.5 rounded-[4px] border border-hairline bg-canvas px-2 text-[10px] font-medium text-ink-secondary transition-colors duration-150 hover:border-hairline-strong hover:bg-surface-hover hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/40"
+                className="my-1.5 shrink-0 whitespace-nowrap rounded-[4px] border border-hairline bg-canvas px-2 py-0.5 text-[10px] font-medium text-ink-secondary transition-colors duration-150 hover:border-hairline-strong hover:bg-surface-hover hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/40"
               >
                 {copied ? 'Copied!' : 'Copy Answer'}
               </button>
@@ -710,7 +710,7 @@ export function Mode1Workspace({
         )}
 
         {/* Scrollable Right Stage */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">
           {!hasActivity ? (
             <div className="max-w-xl space-y-5">
               {/* Gentle Non-Blocking First-Visit Nudge */}
@@ -723,7 +723,7 @@ export function Mode1Workspace({
                     <button
                       type="button"
                       onClick={onStartTutorial}
-                      className="rounded-[4px] bg-cta px-2.5 py-1 text-[11px] font-semibold text-canvas transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/50"
+                      className="rounded-[4px] bg-cta px-2.5 py-1 text-[11px] font-semibold text-cta-ink transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/50"
                     >
                       Start Tutorial
                     </button>
@@ -756,7 +756,7 @@ export function Mode1Workspace({
                   <button
                     type="button"
                     onClick={onStartTutorial}
-                    className="inline-flex items-center gap-1.5 rounded-[5px] bg-cta px-3.5 py-1.5 text-[12px] font-semibold text-canvas transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+                    className="inline-flex items-center gap-1.5 rounded-[5px] bg-cta px-3.5 py-1.5 text-[12px] font-semibold text-cta-ink transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
                   >
                     Start Tutorial
                   </button>
@@ -852,7 +852,7 @@ export function Mode1Workspace({
                       onDisableReplay?.()
                       void handleRun({ promptText: prompt, forceReplay: false })
                     }}
-                    className="shrink-0 rounded-[5px] bg-cta px-3 py-1.5 text-[11px] font-semibold text-canvas transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+                    className="shrink-0 rounded-[5px] bg-cta px-3 py-1.5 text-[11px] font-semibold text-cta-ink transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
                   >
                     Run with Live AI
                   </button>

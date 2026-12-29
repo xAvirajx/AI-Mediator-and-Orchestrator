@@ -161,15 +161,15 @@ export function ApiKeysModal({
       }}
       className="guide-dialog fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none border-0 bg-transparent p-0 text-ink"
     >
-      <div className="pointer-events-none flex h-full w-full items-center justify-center p-4">
-        <div className="pointer-events-auto flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-[6px] border border-hairline bg-panel shadow-[0_16px_40px_rgba(0,0,0,0.65)]">
+      <div className="pointer-events-none flex h-full w-full items-center justify-center p-3 sm:p-4">
+        <div className="shadow-workbench-modal pointer-events-auto flex max-h-[90dvh] w-full max-w-[min(36rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-[6px] border border-hairline bg-panel">
           {/* Header */}
-          <div className="flex h-12 shrink-0 items-center justify-between border-b border-hairline px-4">
-            <div className="flex items-center gap-2">
+          <div className="flex min-h-12 shrink-0 items-start justify-between gap-2 border-b border-hairline px-4 py-2.5 sm:items-center">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <h2 className="text-[13px] font-semibold tracking-tight text-ink">
                 API Keys (Private BYOK)
               </h2>
-              <span className="rounded-[4px] border border-accent/40 bg-accent/10 px-1.5 py-0.5 font-mono text-[10px] text-accent">
+              <span className="shrink-0 whitespace-nowrap rounded-[4px] border border-accent/40 bg-accent/10 px-1.5 py-0.5 font-mono text-[10px] text-accent">
                 Zero Server Storage
               </span>
             </div>
@@ -177,7 +177,7 @@ export function ApiKeysModal({
               type="button"
               onClick={onClose}
               aria-label="Close API Keys"
-              className="rounded-[5px] border border-hairline bg-canvas px-2.5 py-1 font-mono text-[11px] text-ink-secondary transition-colors duration-150 hover:border-hairline-strong hover:bg-surface-hover hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/40"
+              className="shrink-0 rounded-[5px] border border-hairline bg-canvas px-2.5 py-1 font-mono text-[11px] text-ink-secondary transition-colors duration-150 hover:border-hairline-strong hover:bg-surface-hover hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/40"
             >
               Close
             </button>
@@ -345,7 +345,7 @@ export function ApiKeysModal({
                     type="checkbox"
                     checked={rememberOnDevice}
                     onChange={(e) => setRememberOnDevice(e.target.checked)}
-                    className="mt-0.5 h-3.5 w-3.5 rounded-[3px] border border-hairline-strong bg-canvas accent-[#10B981]"
+                    className="mt-0.5 h-3.5 w-3.5 rounded-[3px] border border-hairline-strong bg-canvas accent-accent"
                   />
                   <span>
                     <span className="font-medium text-ink">Remember on this device only</span>{' '}
@@ -383,7 +383,7 @@ export function ApiKeysModal({
                 <button
                   type="button"
                   onClick={handleSave}
-                  className="rounded-[5px] bg-cta px-3.5 py-1.5 text-[11px] font-semibold text-canvas transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+                  className="rounded-[5px] bg-cta px-3.5 py-1.5 text-[11px] font-semibold text-cta-ink transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
                 >
                   Save &amp; Use
                 </button>

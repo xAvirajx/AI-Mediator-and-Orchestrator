@@ -370,7 +370,7 @@ export function HandoffDrawer({
 
             <div className="grid gap-3 md:grid-cols-2">
               <div className="space-y-2">
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div>
                     <label
                       htmlFor="connector-type-select"
@@ -473,7 +473,7 @@ export function HandoffDrawer({
 
                 {connectorType === 'github_api' && (
                   <div className="space-y-1.5">
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <input
                         type="text"
                         value={ghOwner}
@@ -634,7 +634,7 @@ export function HandoffDrawer({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-hairline bg-panel px-4 py-2">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-hairline bg-panel px-4 py-2">
             <button
               type="button"
               onClick={() => handleSwitchOption('manual')}
@@ -646,7 +646,7 @@ export function HandoffDrawer({
               type="button"
               disabled={!canSubmitConnector}
               onClick={() => void handleApproveRun()}
-              className="inline-flex items-center gap-1.5 rounded-[5px] bg-accent px-3.5 py-1.5 text-xs font-semibold text-canvas transition-colors duration-150 hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-[5px] bg-accent px-3.5 py-1.5 text-xs font-semibold text-cta-ink transition-colors duration-150 hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <span>{validating ? 'Running & Verifying...' : 'Approve & Run Officially'}</span>
             </button>
@@ -772,15 +772,15 @@ export function HandoffDrawer({
           </div>
 
           {/* Pinned Action Footer */}
-          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-hairline bg-panel px-4 py-2">
-            <span className="font-mono text-[10px] tabular-nums text-ink-disabled">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-hairline bg-panel px-4 py-2">
+            <span className="min-w-0 truncate font-mono text-[10px] tabular-nums text-ink-disabled">
               saved safely · ?run_id= · {handoff.interrupt_id}
             </span>
             <button
               type="button"
               disabled={validating}
               onClick={() => void onResume(pasteContent, false)}
-              className="inline-flex items-center gap-1.5 rounded-[5px] bg-cta px-3.5 py-1.5 text-xs font-semibold text-canvas transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-[5px] bg-cta px-3.5 py-1.5 text-xs font-semibold text-cta-ink transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <span>{validating ? 'Checking...' : 'Check & Continue'}</span>
               <svg

@@ -23,7 +23,8 @@ export function WelcomeModal({ open, onStartTutorial, onSkip }: WelcomeModalProp
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/80 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
+      style={{ backgroundColor: 'var(--overlay-scrim)' }}
       onClick={onSkip}
     >
       <div
@@ -31,7 +32,7 @@ export function WelcomeModal({ open, onStartTutorial, onSkip }: WelcomeModalProp
         aria-modal="true"
         aria-labelledby="welcome-modal-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md overflow-hidden rounded-[6px] border border-hairline-strong bg-elevated text-ink shadow-[0_16px_40px_rgba(0,0,0,0.72)]"
+        className="shadow-workbench-modal max-h-[90dvh] w-full max-w-[min(28rem,calc(100vw-1.5rem))] overflow-y-auto rounded-[6px] border border-hairline-strong bg-elevated text-ink"
       >
         <div className="flex items-center justify-between gap-2 border-b border-hairline bg-panel px-5 py-3">
           <div className="flex items-center gap-2">
@@ -72,7 +73,7 @@ export function WelcomeModal({ open, onStartTutorial, onSkip }: WelcomeModalProp
               type="button"
               onClick={onStartTutorial}
               autoFocus
-              className="rounded-[5px] bg-cta px-3.5 py-1.5 text-[12px] font-semibold text-canvas transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+              className="rounded-[5px] bg-cta px-3.5 py-1.5 text-[12px] font-semibold text-cta-ink transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
             >
               Start Tutorial (30s)
             </button>

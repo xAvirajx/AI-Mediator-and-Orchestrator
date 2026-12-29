@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { fetchByokProviders, fetchHealth, fetchModels } from './api/sseClient'
 import { ApiKeysModal } from './components/ApiKeysModal'
 import { Mode1Workspace } from './components/Mode1Workspace'
@@ -20,6 +21,11 @@ import {
   removeByokEntry,
   saveByokEntry,
 } from './utils/byokStore'
+import {
+  getCurrentTheme,
+  toggleThemeWithReveal,
+  type Theme,
+} from './utils/theme'
 
 const DEFAULT_MODEL = 'google:gemini-3.5-flash-lite'
 const ACTIVE_RUN_STORAGE_KEY = 'mediator_active_mode2_run_id'
@@ -112,6 +118,7 @@ export function App() {
   const [welcomeOpen, setWelcomeOpen] = useState<boolean>(
     () => !getTutorialSeen() && !getInitialRunId(),
   )
+  const [theme, setTheme] = useState<Theme>(() => getCurrentTheme())
   const [resetNonce, setResetNonce] = useState(0)
 
   const [mode1PromptTrigger, setMode1PromptTrigger] = useState<{
@@ -409,6 +416,15 @@ export function App() {
     setDemoOpen(true)
   }, [])
 
+  const handleToggleTheme = useCallback((originEl: HTMLElement | null) => {
+    const nextTheme: Theme = getCurrentTheme() === 'dark' ? 'light' : 'dark'
+    toggleThemeWithReveal(nextTheme, originEl, (resolved) => {
+      flushSync(() => {
+        setTheme(resolved)
+      })
+    })
+  }, [])
+
   const mode1PresetPrompts = DEMO_PRESETS.filter((p) => p.mode === 'mode1').map(
     (p) => p.promptText,
   )
@@ -438,6 +454,8 @@ export function App() {
         onGuideOpenChange={setGuideOpen}
         tutorialOpen={tutorialOpen}
         onOpenTutorial={openTutorial}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
         onRunPreset={handleRunPreset}
         onLoadPresetPrompt={handleLoadPresetPrompt}
       />

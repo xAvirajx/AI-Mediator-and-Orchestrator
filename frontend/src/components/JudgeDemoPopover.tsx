@@ -15,7 +15,7 @@ export function JudgeDemoPopover({
     <div
       role="dialog"
       aria-label="Judge demo replay presets"
-      className="absolute right-0 top-[calc(100%+6px)] z-30 w-[360px] rounded-[6px] border border-hairline bg-elevated shadow-[0_12px_32px_rgba(0,0,0,0.65)] sm:w-[420px]"
+      className="shadow-workbench-popover absolute left-3 right-3 top-[calc(100%+6px)] z-30 max-h-[calc(100dvh-7rem)] w-auto max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-[6px] border border-hairline bg-elevated sm:left-auto sm:right-0 sm:w-[420px]"
     >
       <div className="flex items-center justify-between border-b border-hairline px-3 py-2">
         <div className="flex items-center gap-2">

@@ -154,13 +154,14 @@ function layoutPlanWithDagre(
   const edges: Edge[] = edgeSpecs.map((e) => {
     const targetNode = nodeById.get(e.target)
     const isHandoffEdge = targetNode?.execution_mode === 'guided_handoff'
-    const stroke = isHandoffEdge ? '#F59E0B' : '#10B981'
+    const stroke = isHandoffEdge ? 'var(--color-warn)' : 'var(--color-accent)'
     return {
       id: `${e.source}-${e.target}`,
       source: e.source,
       target: e.target,
       type: 'smoothstep',
-      style: { stroke, strokeWidth: 1.5, opacity: 0.75 },
+      className: isHandoffEdge ? 'edge-handoff' : 'edge-auto',
+      style: { stroke, strokeWidth: 1.5, opacity: 0.78 },
       markerEnd: {
         type: MarkerType.ArrowClosed,
         color: stroke,
@@ -815,7 +816,7 @@ export function Mode2Workspace({
       >
         {/* Composer Header */}
         <div className="shrink-0 border-b border-hairline px-4 py-3">
-          <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <label
                 htmlFor="mode2-goal-input"
@@ -915,7 +916,7 @@ export function Mode2Workspace({
                 aria-hidden="true"
                 viewBox="0 0 12 12"
                 fill="none"
-                className="pointer-events-none absolute h-2.5 w-2.5 text-canvas opacity-0 transition-opacity duration-150 peer-checked:opacity-100"
+                className="pointer-events-none absolute h-2.5 w-2.5 text-cta-ink opacity-0 transition-opacity duration-150 peer-checked:opacity-100"
               >
                 <path
                   d="M2.5 6.25L5 8.75L9.5 3.5"
@@ -1164,7 +1165,7 @@ export function Mode2Workspace({
                 onDisableReplay?.()
                 void handlePlan({ goalText: goal, forceReplay: false })
               }}
-              className="shrink-0 rounded-[5px] bg-cta px-2.5 py-1 text-[11px] font-semibold text-canvas transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+              className="shrink-0 rounded-[5px] bg-cta px-2.5 py-1 text-[11px] font-semibold text-cta-ink transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
             >
               Run with Live AI
             </button>
@@ -1184,7 +1185,7 @@ export function Mode2Workspace({
         )}
 
         {/* Sticky Bottom Action Bar */}
-        <div className="flex h-13 shrink-0 items-center justify-between gap-2 border-t border-hairline bg-panel px-4">
+        <div className="flex min-h-13 shrink-0 flex-wrap items-center justify-between gap-2 border-t border-hairline bg-panel px-4 py-2">
           <span className="hidden items-center gap-1 font-mono text-[10px] text-ink-disabled sm:inline-flex">
             <kbd className="rounded-[3px] border border-hairline bg-canvas px-1 py-0 text-ink-secondary">
               Ctrl/⌘
@@ -1195,15 +1196,15 @@ export function Mode2Workspace({
             </kbd>
           </span>
 
-          <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
+          <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto sm:flex-nowrap">
             <button
               type="button"
               onClick={() => void handlePlan()}
               disabled={loading || executing || !goal.trim()}
-              className={`inline-flex items-center gap-1.5 rounded-[5px] px-3 py-1.5 text-[12px] font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 disabled:cursor-not-allowed disabled:opacity-40 ${
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[5px] px-3 py-1.5 text-[12px] font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 disabled:cursor-not-allowed disabled:opacity-40 ${
                 runState
                   ? 'border border-hairline-strong bg-canvas text-ink hover:bg-surface-hover'
-                  : 'bg-cta text-canvas hover:bg-cta-hover'
+                  : 'bg-cta text-cta-ink hover:bg-cta-hover'
               }`}
             >
               <span>{loading ? 'Building...' : 'Build Step-by-Step Plan'}</span>
@@ -1213,9 +1214,9 @@ export function Mode2Workspace({
               type="button"
               onClick={() => void handleExecute()}
               disabled={!canExecute}
-              className={`inline-flex items-center gap-1.5 rounded-[5px] px-3.5 py-1.5 text-[12px] font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 disabled:cursor-not-allowed disabled:opacity-40 ${
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[5px] px-3.5 py-1.5 text-[12px] font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 disabled:cursor-not-allowed disabled:opacity-40 ${
                 canExecute
-                  ? 'bg-cta text-canvas hover:bg-cta-hover'
+                  ? 'bg-cta text-cta-ink hover:bg-cta-hover'
                   : 'border border-hairline bg-canvas text-ink-secondary'
               }`}
             >
@@ -1236,15 +1237,15 @@ export function Mode2Workspace({
       {/* RIGHT PANE — Full-Height React Flow v13 DAG Canvas + Docked HandoffDrawer */}
       <section
         data-tour="right-pane"
-        className="bg-workbench-grid relative flex min-h-[460px] flex-1 flex-col overflow-hidden lg:min-h-0"
+        className="bg-workbench-grid relative flex min-h-[420px] flex-1 flex-col overflow-hidden lg:min-h-0"
       >
         {/* Top Telemetry Bar */}
         {runState ? (
           <div
             data-testid="mode2-telemetry-strip"
-            className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-hairline bg-panel px-4 font-mono text-[11px] tabular-nums"
+            className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline bg-panel px-4 py-1.5 font-mono text-[11px] tabular-nums lg:h-9 lg:flex-nowrap lg:gap-3 lg:py-0"
           >
-            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 lg:flex-nowrap lg:overflow-hidden lg:whitespace-nowrap">
               {plan && (
                 <>
                   <span
@@ -1329,7 +1330,7 @@ export function Mode2Workspace({
         )}
 
         {/* Full-Height Canvas Stage */}
-        <div ref={canvasWrapperRef} className="relative h-full min-h-0 w-full flex-1">
+        <div ref={canvasWrapperRef} className="relative h-[52dvh] min-h-[380px] w-full flex-none lg:h-full lg:min-h-0 lg:flex-1">
           {plan ? (
             <ReactFlow
               nodes={nodes}
@@ -1356,7 +1357,7 @@ export function Mode2Workspace({
                 variant={BackgroundVariant.Dots}
                 gap={20}
                 size={1}
-                color="rgba(255,255,255,0.06)"
+                color="var(--grid-dot)"
               />
               <Controls showInteractive={false} />
             </ReactFlow>
@@ -1376,7 +1377,7 @@ export function Mode2Workspace({
 
         {/* Docked HandoffDrawer inside the right pane */}
         {activeHandoff && !drawerDismissed && (
-          <div className="flex max-h-[52%] shrink-0 flex-col overflow-hidden border-t border-warn/60 bg-elevated">
+          <div className="flex shrink-0 flex-col overflow-hidden border-t border-warn/60 bg-elevated lg:max-h-[52%]">
             <HandoffDrawer
               key={activeHandoff.interrupt_id}
               handoff={activeHandoff}

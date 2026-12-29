@@ -180,9 +180,9 @@ export function GuideDrawer({ open, onClose, onStartTutorial }: GuideDrawerProps
       className="guide-dialog fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none border-0 bg-transparent p-0 text-ink"
     >
       <div className="pointer-events-none flex h-full w-full justify-end">
-        <div className="pointer-events-auto flex h-full w-full max-w-lg flex-col border-l border-hairline bg-panel shadow-[0_16px_40px_rgba(0,0,0,0.65)]">
+        <div className="shadow-workbench-modal pointer-events-auto flex h-full w-full max-w-lg flex-col border-l border-hairline bg-panel">
           {/* Header */}
-          <div className="flex h-12 shrink-0 items-center justify-between border-b border-hairline px-4">
+          <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline px-4 py-2">
             <div className="flex items-center gap-2">
               <h2 className="text-[13px] font-semibold tracking-tight text-ink">
                 Guide &amp; Glossary
@@ -220,7 +220,7 @@ export function GuideDrawer({ open, onClose, onStartTutorial }: GuideDrawerProps
           <div
             role="tablist"
             aria-label="Guide sections"
-            className="flex shrink-0 border-b border-hairline px-4"
+            className="flex shrink-0 overflow-x-auto border-b border-hairline px-4"
           >
             {TABS.map((tab, index) => {
               const active = activeTab === tab.id
@@ -238,7 +238,7 @@ export function GuideDrawer({ open, onClose, onStartTutorial }: GuideDrawerProps
                   tabIndex={active ? 0 : -1}
                   onClick={() => setActiveTab(tab.id)}
                   onKeyDown={(e) => handleTabKeyDown(e, index)}
-                  className={`relative -mb-px shrink-0 border-b-2 px-3 py-2.5 font-mono text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ink/40 ${
+                  className={`relative -mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 font-mono text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ink/40 ${
                     active
                       ? 'border-ink text-ink'
                       : 'border-transparent text-ink-secondary hover:text-ink'
