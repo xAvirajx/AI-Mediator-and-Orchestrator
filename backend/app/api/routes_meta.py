@@ -36,7 +36,7 @@ def _get_store(request: Request) -> SQLiteStore:
     return request.app.state.sqlite_store
 
 
-@router.get("/health")
+@router.api_route("/health", methods=["GET", "HEAD"])
 async def health(request: Request) -> dict[str, Any]:
     settings = get_settings()
     store = _get_store(request)

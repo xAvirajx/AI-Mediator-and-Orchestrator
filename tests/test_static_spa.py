@@ -43,6 +43,9 @@ async def test_spa_serving_and_api_passthrough(
             assert "sqlite_wal" in data
             assert "monty_ready" in data
 
+            health_head = await client.head("/api/v1/health")
+            assert health_head.status_code == 200
+
             missing_api = await client.get("/api/v1/does-not-exist")
             assert missing_api.status_code == 404
             assert "SPA_INDEX" not in missing_api.text
@@ -53,6 +56,9 @@ async def test_spa_serving_and_api_passthrough(
             root = await client.get("/")
             assert root.status_code == 200
             assert "SPA_INDEX" in root.text
+
+            root_head = await client.head("/")
+            assert root_head.status_code == 200
 
             spa_route = await client.get("/some/client/route")
             assert spa_route.status_code == 200
