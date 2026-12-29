@@ -39,126 +39,122 @@ export function DiffInspector({ result }: DiffInspectorProps) {
       : result.initial_report.issues
 
   return (
-    <section className="rounded-lg border border-[#262F3D] bg-[#12161C]">
+    <section
+      aria-label="See What Was Fixed"
+      className="overflow-hidden rounded-[5px] border border-hairline bg-panel"
+    >
       <button
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
         aria-expanded={expanded}
-        className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-[#1B212B]/60"
+        className="flex w-full flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors duration-150 hover:bg-surface-hover/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ink/40"
       >
         <div className="flex flex-wrap items-center gap-2">
           <svg
             aria-hidden="true"
             viewBox="0 0 16 16"
             fill="currentColor"
-            className={`h-3 w-3 text-[#9AA4B2] transition-transform duration-150 ${
+            className={`h-3 w-3 text-ink-secondary transition-transform duration-150 ${
               expanded ? 'rotate-90' : 'translate-x-[1px]'
             }`}
           >
             <path d="M5.5 3.25a.75.75 0 0 1 1.28-.53l4.75 4.75a.75.75 0 0 1 0 1.06l-4.75 4.75a.75.75 0 0 1-1.28-.53v-9.5Z" />
           </svg>
-          <span className="font-mono text-[11px] uppercase tracking-wider text-[#F3F5F8]">
-            Diff Inspector
+          <span className="text-[12px] font-semibold text-ink">
+            See What Was Fixed
+          </span>
+          <span className="font-mono text-[10px] text-ink-disabled">
+            Diff View
           </span>
 
-          {/* Executor family vs. Verifier family badge */}
-          <span className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 font-mono text-[10px] text-[#9AA4B2]">
+          <span className="rounded-[4px] border border-hairline bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary">
             {result.executor_family} → {result.final_report.verifier_family}
           </span>
 
-          {/* Deterministic pass/fail pill */}
           <span
-            className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+            title="Automated code & format checks"
+            className={`rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
               detPassed
-                ? 'border-[#10B981]/50 bg-[#10B981]/15 text-[#10B981]'
-                : 'border-[#EF4444]/50 bg-[#EF4444]/15 text-[#EF4444]'
+                ? 'border-accent/45 bg-accent/12 text-accent'
+                : 'border-danger/45 bg-danger/12 text-danger'
             }`}
           >
-            {detPassed ? 'DET PASS' : 'DET FAIL'}
+            {detPassed ? 'TESTS PASS' : 'TESTS FAIL'}
           </span>
 
-          {/* Monty sandbox status pill */}
           {montyStatus !== 'not_applicable' && (
             <span
-              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+              title="Python sandbox check (pydantic-monty ty)"
+              className={`rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] ${
                 montyStatus === 'passed'
-                  ? 'border-[#10B981]/40 bg-[#10B981]/10 text-[#10B981]'
+                  ? 'border-accent/35 bg-accent/10 text-accent'
                   : montyStatus === 'failed'
-                    ? 'border-[#EF4444]/50 bg-[#EF4444]/15 text-[#EF4444]'
-                    : 'border-[#F59E0B]/50 bg-[#F59E0B]/15 text-[#F59E0B]'
+                    ? 'border-danger/45 bg-danger/12 text-danger'
+                    : 'border-warn/45 bg-warn/12 text-warn'
               }`}
             >
-              monty: {montyStatus}
+              Monty ty: {montyStatus}
             </span>
           )}
 
-          {/* Rollback warning pill */}
           {result.rollback_triggered && (
-            <span className="rounded border border-[#F59E0B]/60 bg-[#F59E0B]/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#F59E0B]">
+            <span
+              title="Quality dropped during edit, so we restored the better draft (Rollback Gate)"
+              className="rounded-[4px] border border-warn/50 bg-warn/12 px-1.5 py-0.5 font-mono text-[10px] font-medium text-warn"
+            >
               ROLLBACK
-            </span>
-          )}
-
-          {/* Replay pill */}
-          {result.served_from_replay && (
-            <span className="rounded border border-[#F59E0B]/50 bg-[#F59E0B]/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#F59E0B]">
-              REPLAY MODE
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-3 font-mono text-[10px] text-[#9AA4B2]">
+        <div className="flex items-center gap-3 font-mono text-[10px] tabular-nums text-ink-secondary">
           <span>
-            score: {scorePct(result.initial_report.overall_score)} →{' '}
-            <span className={result.final_report.passed ? 'text-[#10B981]' : 'text-[#EF4444]'}>
+            quality: {scorePct(result.initial_report.overall_score)} →{' '}
+            <span className={result.final_report.passed ? 'text-accent' : 'text-danger'}>
               {scorePct(result.final_report.overall_score)}
             </span>
           </span>
+          <span>edits: {result.repair_passes_used}</span>
           <span>
-            passes: {result.repair_passes_used}
-          </span>
-          <span>
-            issues: {result.issues_fixed_count}/{result.issues_caught_count} fixed
+            fixed: {result.issues_fixed_count}/{result.issues_caught_count}
           </span>
         </div>
       </button>
 
       {expanded && (
-        <div className="space-y-4 border-t border-[#262F3D] p-4">
-          {/* Summary + Diff Mode Toggle */}
+        <div className="space-y-3 border-t border-hairline p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs text-[#9AA4B2]">{result.diff_summary}</p>
-            <div className="inline-flex rounded border border-[#262F3D] bg-[#0B0D10] p-0.5 font-mono text-[10px]">
+            <p className="text-xs text-ink-secondary">{result.diff_summary}</p>
+            <div className="inline-flex rounded-[4px] border border-hairline bg-canvas p-0.5 text-[10px] font-medium">
               <button
                 type="button"
                 onClick={() => setDiffMode('lines')}
-                className={`rounded px-2 py-1 transition-colors duration-150 ${
+                className={`rounded-[3px] px-2 py-0.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/40 ${
                   diffMode === 'lines'
-                    ? 'bg-[#10B981]/20 text-[#10B981]'
-                    : 'text-[#667085] hover:text-[#F3F5F8]'
+                    ? 'bg-surface-hover text-ink'
+                    : 'text-ink-secondary hover:text-ink'
                 }`}
               >
-                diffLines
+                Lines
               </button>
               <button
                 type="button"
                 onClick={() => setDiffMode('words')}
-                className={`rounded px-2 py-1 transition-colors duration-150 ${
+                className={`rounded-[3px] px-2 py-0.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/40 ${
                   diffMode === 'words'
-                    ? 'bg-[#10B981]/20 text-[#10B981]'
-                    : 'text-[#667085] hover:text-[#F3F5F8]'
+                    ? 'bg-surface-hover text-ink'
+                    : 'text-ink-secondary hover:text-ink'
                 }`}
               >
-                diffWords
+                Words
               </button>
             </div>
           </div>
 
-          {/* Monospace Diff Output */}
-          <div className="overflow-x-auto rounded border border-[#262F3D] bg-[#0B0D10] p-3 font-mono text-xs leading-relaxed">
+          <div className="overflow-x-auto rounded-[5px] border border-hairline bg-canvas p-2.5 font-mono text-xs tabular-nums leading-relaxed">
             {!hasChanges ? (
-              <p className="text-[#667085]">
-                No diff between initial draft and verified output.
+              <p className="font-sans text-xs text-ink-secondary">
+                First draft already passed every check — no edits needed.
               </p>
             ) : diffMode === 'lines' ? (
               <div>
@@ -166,16 +162,16 @@ export function DiffInspector({ result }: DiffInspectorProps) {
                   const lines = part.value.replace(/\n$/, '').split('\n')
                   const prefix = part.added ? '+ ' : part.removed ? '- ' : '  '
                   const rowClass = part.added
-                    ? 'bg-[#10B981]/12 text-[#10B981]'
+                    ? 'bg-accent/12 text-accent'
                     : part.removed
-                      ? 'bg-[#EF4444]/12 text-[#EF4444]'
-                      : 'text-[#9AA4B2]'
+                      ? 'bg-danger/12 text-danger'
+                      : 'text-ink-secondary'
                   return lines.map((line, lineIdx) => (
                     <div
                       key={`${idx}-${lineIdx}`}
                       className={`whitespace-pre-wrap break-words px-1.5 py-0.5 ${rowClass}`}
                     >
-                      <span className="select-none opacity-70">{prefix}</span>
+                      <span className="select-none opacity-75">{prefix}</span>
                       {line}
                     </div>
                   ))
@@ -188,7 +184,7 @@ export function DiffInspector({ result }: DiffInspectorProps) {
                     return (
                       <ins
                         key={idx}
-                        className="rounded bg-[#10B981]/20 px-0.5 text-[#10B981] no-underline"
+                        className="rounded-[3px] bg-accent/12 px-0.5 text-accent no-underline"
                       >
                         {part.value}
                       </ins>
@@ -198,14 +194,14 @@ export function DiffInspector({ result }: DiffInspectorProps) {
                     return (
                       <del
                         key={idx}
-                        className="rounded bg-[#EF4444]/20 px-0.5 text-[#EF4444] line-through"
+                        className="rounded-[3px] bg-danger/12 px-0.5 text-danger line-through"
                       >
                         {part.value}
                       </del>
                     )
                   }
                   return (
-                    <span key={idx} className="text-[#9AA4B2]">
+                    <span key={idx} className="text-ink-secondary">
                       {part.value}
                     </span>
                   )
@@ -214,49 +210,54 @@ export function DiffInspector({ result }: DiffInspectorProps) {
             )}
           </div>
 
-          {/* Monty Diagnostics Trace */}
           {result.final_report.monty_diagnostics && (
-            <div className="rounded border border-[#262F3D] bg-[#0B0D10] p-3">
-              <div className="mb-1.5 font-mono text-[10px] uppercase tracking-wider text-[#9AA4B2]">
-                Monty Trace ({result.final_report.monty_sandbox_status})
+            <div className="rounded-[5px] border border-hairline bg-canvas p-2.5">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-ink">
+                  Python Sandbox Output
+                </span>
+                <span className="font-mono text-[10px] text-ink-disabled">
+                  Monty ty · {result.final_report.monty_sandbox_status}
+                </span>
               </div>
-              <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[#F3F5F8]">
+              <pre className="whitespace-pre-wrap break-words font-mono text-[11px] tabular-nums leading-relaxed text-ink-secondary">
                 {result.final_report.monty_diagnostics}
               </pre>
             </div>
           )}
 
-          {/* Caught Issues List */}
           {displayedIssues.length > 0 && (
-            <div className="space-y-2">
-              <div className="font-mono text-[10px] uppercase tracking-wider text-[#9AA4B2]">
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium text-ink-secondary">
                 {result.final_report.issues.length > 0
-                  ? 'Remaining Issues'
-                  : 'Initial Issues Resolved'}
+                  ? 'Issues Still Open'
+                  : 'Issues Caught & Fixed'}
               </div>
               {displayedIssues.map((issue) => (
                 <div
                   key={issue.issue_id}
-                  className="rounded border border-[#262F3D] bg-[#0B0D10] p-3 text-xs"
+                  className="rounded-[5px] border border-hairline bg-canvas p-2.5 text-xs"
                 >
-                  <div className="mb-1.5 flex flex-wrap items-center gap-2 font-mono text-[10px]">
-                    <span className="font-semibold text-[#F3F5F8]">{issue.issue_id}</span>
+                  <div className="mb-1 flex flex-wrap items-center gap-2 font-mono text-[10px]">
+                    <span className="font-semibold tabular-nums text-ink">
+                      {issue.issue_id}
+                    </span>
                     <span
-                      className={`rounded border px-1.5 py-0.5 ${
+                      className={`rounded-[4px] border px-1.5 py-0.5 ${
                         issue.severity === 'blocking'
-                          ? 'border-[#EF4444]/50 bg-[#EF4444]/15 text-[#EF4444]'
-                          : 'border-[#F59E0B]/50 bg-[#F59E0B]/15 text-[#F59E0B]'
+                          ? 'border-danger/45 bg-danger/12 text-danger'
+                          : 'border-warn/45 bg-warn/12 text-warn'
                       }`}
                     >
                       {issue.severity}
                     </span>
-                    <span className="rounded border border-[#262F3D] bg-[#1B212B] px-1.5 py-0.5 text-[#9AA4B2]">
+                    <span className="rounded-[4px] border border-hairline bg-panel px-1.5 py-0.5 text-ink-secondary">
                       {issue.source}
                     </span>
-                    <span className="text-[#667085]">{issue.category}</span>
+                    <span className="text-ink-secondary">{issue.category}</span>
                   </div>
-                  <p className="text-[#F3F5F8]">{issue.explanation}</p>
-                  <p className="mt-1 font-mono text-[11px] text-[#9AA4B2]">
+                  <p className="text-ink">{issue.explanation}</p>
+                  <p className="mt-1 font-mono text-[11px] text-ink-secondary">
                     fix: {issue.fix_instruction}
                   </p>
                 </div>

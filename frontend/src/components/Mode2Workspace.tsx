@@ -4,12 +4,13 @@ import {
   Controls,
   MarkerType,
   ReactFlow,
+  useReactFlow,
   type Edge,
   type OnEdgesChange,
   type OnNodesChange,
 } from '@xyflow/react'
 import dagre from '@dagrejs/dagre'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import {
   fetchToolsRegistry,
   getWorkflowRun,
@@ -19,6 +20,7 @@ import {
   streamWorkflowRun,
 } from '../api/sseClient'
 import type {
+  ByokStoredEntry,
   DAGNodeSpec,
   DAGPlan,
   HandoffPacket,
@@ -34,12 +36,45 @@ const nodeTypes = {
   dagNode: DAGNodeCard,
 }
 
-const NODE_WIDTH = 248
+function AutoFitView({
+  containerRef,
+  fitTrigger,
+}: {
+  containerRef: RefObject<HTMLDivElement | null>
+  fitTrigger: string
+}) {
+  const { fitView } = useReactFlow()
+
+  useEffect(() => {
+    const runFit = () => {
+      void fitView({ padding: 0.24, duration: 150, maxZoom: 1 })
+    }
+    const raf = window.requestAnimationFrame(runFit)
+    const el = containerRef.current
+    if (!el || typeof ResizeObserver === 'undefined') {
+      return () => window.cancelAnimationFrame(raf)
+    }
+    let resizeRaf = 0
+    const observer = new ResizeObserver(() => {
+      window.cancelAnimationFrame(resizeRaf)
+      resizeRaf = window.requestAnimationFrame(() => {
+        void fitView({ padding: 0.24, maxZoom: 1 })
+      })
+    })
+    observer.observe(el)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      window.cancelAnimationFrame(resizeRaf)
+      observer.disconnect()
+    }
+  }, [containerRef, fitTrigger, fitView])
+
+  return null
+}
+
+const NODE_WIDTH = 256
 const NODE_HEIGHT = 112
 const ACTIVE_RUN_STORAGE_KEY = 'mediator_active_mode2_run_id'
-
-const PRESET_MVP_GOAL =
-  'Plan a $0/mo MVP deployment stack comparing AWS Amplify Basic vs. Vercel + Supabase with Postgres, auth, and hard cost caps.'
 
 function persistActiveRunId(runId: string | null): void {
   try {
@@ -139,31 +174,55 @@ function layoutPlanWithDagre(
 
 interface Mode2WorkspaceProps {
   selectedModel: string
+  activeByok?: ByokStoredEntry | null
   replayMode: boolean
+  demoActive: boolean
+  demoPresetPrompts: string[]
+  resetNonce: number
   initialGoal?: { text: string; nonce: number } | null
   initialRunId?: string | null
   presetTrigger?: { fixtureId: string; goal: string; nonce: number } | null
   onPresetConsumed?: () => void
+  onDisableReplay?: () => void
+  onCustomPromptEdit?: () => void
+  onExitDemo?: () => void
   onRunIdChange?: (runId: string | null) => void
   onHydratedRun?: (state: WorkflowRunState) => void
 }
 
+function normalizeGoalText(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function matchesMode2Preset(text: string, presets: string[]): boolean {
+  const normalized = normalizeGoalText(text)
+  return presets.some((p) => normalizeGoalText(p) === normalized)
+}
+
 export function Mode2Workspace({
   selectedModel,
+  activeByok = null,
   replayMode,
+  demoActive,
+  demoPresetPrompts,
+  resetNonce,
   initialGoal,
   initialRunId,
   presetTrigger,
   onPresetConsumed,
+  onDisableReplay,
+  onCustomPromptEdit,
+  onExitDemo,
   onRunIdChange,
   onHydratedRun,
 }: Mode2WorkspaceProps) {
-  const [goal, setGoal] = useState(initialGoal?.text || PRESET_MVP_GOAL)
+  const [goal, setGoal] = useState(initialGoal?.text ?? '')
   const [allowDiscovery, setAllowDiscovery] = useState(true)
   const [loading, setLoading] = useState(false)
   const [executing, setExecuting] = useState(false)
   const [validatingHandoff, setValidatingHandoff] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [replayNotice, setReplayNotice] = useState<string | null>(null)
   const [handoffWarning, setHandoffWarning] = useState<string | null>(null)
   const [runState, setRunState] = useState<WorkflowRunState | null>(null)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
@@ -172,20 +231,28 @@ export function Mode2Workspace({
   const [streamedBuffers, setStreamedBuffers] = useState<Record<string, string>>({})
   const [copiedPrompt, setCopiedPrompt] = useState(false)
   const [drawerDismissed, setDrawerDismissed] = useState(false)
-  const [registryTools, setRegistryTools] = useState<ToolRegistryEntry[]>([])
+  const [localTools, setLocalTools] = useState<ToolRegistryEntry[]>([])
+  const [externalTools, setExternalTools] = useState<ToolRegistryEntry[]>([])
   const [showRegistry, setShowRegistry] = useState(false)
   const [recordingState, setRecordingState] = useState<'idle' | 'saving' | 'saved' | 'error'>(
     'idle',
   )
   const lastPresetNonceRef = useRef<number>(0)
+  const lastResetNonceRef = useRef<number>(resetNonce)
+  const lastGoalNonceRef = useRef<number>(initialGoal?.nonce ?? 0)
 
   const plan = runState?.graph ?? null
   const activeHandoff: HandoffPacket | null = runState?.active_handoff ?? null
+  const registryTools = useMemo(
+    () => [...localTools, ...externalTools],
+    [localTools, externalTools],
+  )
   const nodeStatesRef = useRef<Record<string, NodeExecutionState>>({})
   const selectedNodeIdRef = useRef<string | null>(null)
   const laidOutRunIdRef = useRef<string | null>(null)
   const hydratedRunIdRef = useRef<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const canvasWrapperRef = useRef<HTMLDivElement | null>(null)
 
   nodeStatesRef.current = runState?.node_states ?? {}
   selectedNodeIdRef.current = selectedNodeId
@@ -197,10 +264,37 @@ export function Mode2Workspace({
   }, [])
 
   useEffect(() => {
-    if (initialGoal?.text) {
+    if (resetNonce !== lastResetNonceRef.current) {
+      lastResetNonceRef.current = resetNonce
+      abortRef.current?.abort()
+      setGoal('')
+      setLoading(false)
+      setExecuting(false)
+      setValidatingHandoff(false)
+      setError(null)
+      setReplayNotice(null)
+      setHandoffWarning(null)
+      setRunState(null)
+      setSelectedNodeId(null)
+      setNodes([])
+      setEdges([])
+      setStreamedBuffers({})
+      setCopiedPrompt(false)
+      setDrawerDismissed(false)
+      setShowRegistry(false)
+      setRecordingState('idle')
+      laidOutRunIdRef.current = null
+      hydratedRunIdRef.current = null
+      persistActiveRunId(null)
+    }
+  }, [resetNonce])
+
+  useEffect(() => {
+    if (initialGoal && initialGoal.nonce !== lastGoalNonceRef.current) {
+      lastGoalNonceRef.current = initialGoal.nonce
       setGoal(initialGoal.text)
     }
-  }, [initialGoal?.nonce, initialGoal?.text])
+  }, [initialGoal])
 
   useEffect(() => {
     let active = true
@@ -208,10 +302,11 @@ export function Mode2Workspace({
       try {
         const res = await fetchToolsRegistry()
         if (active) {
-          setRegistryTools([...res.local_executable, ...res.external_closed])
+          setLocalTools(res.local_executable)
+          setExternalTools(res.external_closed)
         }
       } catch {
-        // Registry panel stays empty until backend is reachable.
+        // Registry stays empty until backend is reachable.
       }
     })()
     return () => {
@@ -479,13 +574,21 @@ export function Mode2Workspace({
       const trimmed = (opts?.goalText ?? goal).trim()
       if (!trimmed || loading) return
       const useReplay = opts?.forceReplay ?? replayMode
+      if (useReplay && !opts?.fixtureId && !matchesMode2Preset(trimmed, demoPresetPrompts)) {
+        setReplayNotice(
+          'Offline Demo only has saved examples for the 3 Judge Demo presets. Switch to Live AI to plan your custom goal.',
+        )
+        return
+      }
       if (opts?.goalText) setGoal(opts.goalText)
       abortRef.current?.abort()
       setLoading(true)
       setError(null)
+      setReplayNotice(null)
       setHandoffWarning(null)
       setRunState(null)
       setSelectedNodeId(null)
+      setShowRegistry(false)
       laidOutRunIdRef.current = null
       persistActiveRunId(null)
       onRunIdChange?.(null)
@@ -495,25 +598,38 @@ export function Mode2Workspace({
       setRecordingState('idle')
 
       try {
-        const response = await postMode2Plan({
-          goal: trimmed,
-          executor_model: selectedModel,
-          allow_web_discovery: allowDiscovery,
-          replay_mode: useReplay,
-          replay_fixture_id: opts?.fixtureId,
-        })
+        const response = await postMode2Plan(
+          {
+            goal: trimmed,
+            executor_model: selectedModel,
+            allow_web_discovery: allowDiscovery,
+            replay_mode: useReplay,
+            replay_fixture_id: opts?.fixtureId,
+          },
+          undefined,
+          useReplay ? null : activeByok,
+        )
         hydratedRunIdRef.current = response.run_id
         setRunState(response.state)
         setSelectedNodeId(response.state.graph.nodes[0]?.node_id ?? null)
         persistActiveRunId(response.run_id)
         onRunIdChange?.(response.run_id)
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to build Mode 2 DAG plan.')
+        setError(err instanceof Error ? err.message : 'Failed to build step-by-step plan.')
       } finally {
         setLoading(false)
       }
     },
-    [allowDiscovery, goal, loading, onRunIdChange, replayMode, selectedModel],
+    [
+      activeByok,
+      allowDiscovery,
+      demoPresetPrompts,
+      goal,
+      loading,
+      onRunIdChange,
+      replayMode,
+      selectedModel,
+    ],
   )
 
   useEffect(() => {
@@ -557,6 +673,7 @@ export function Mode2Workspace({
         { replay_mode: replayMode || runState.served_from_replay },
         buildSSEHandlers(),
         controller.signal,
+        replayMode || runState.served_from_replay ? null : activeByok,
       )
     } catch (err) {
       if ((err as { name?: string }).name === 'AbortError') return
@@ -587,10 +704,11 @@ export function Mode2Workspace({
         },
         buildSSEHandlers(),
         controller.signal,
+        replayMode || runState.served_from_replay ? null : activeByok,
       )
     } catch (err) {
       if ((err as { name?: string }).name === 'AbortError') return
-      setError(err instanceof Error ? err.message : 'Handoff resume stream failed.')
+      setError(err instanceof Error ? err.message : 'Could not resume step.')
     } finally {
       setValidatingHandoff(false)
     }
@@ -613,358 +731,265 @@ export function Mode2Workspace({
     selectedNodeState?.verified_output ??
     (selectedNode ? streamedBuffers[selectedNode.node_id] : '') ??
     ''
+  const showExitDemo = demoActive || Boolean(runState?.served_from_replay)
+  const canExecute =
+    Boolean(runState) &&
+    !executing &&
+    !loading &&
+    runState!.status !== 'AWAITING_HANDOFF' &&
+    runState!.status !== 'COMPLETED' &&
+    runState!.status !== 'FAILED'
+  const showLowerPanel = showRegistry || Boolean(plan)
+  const totalLatencyMs = runState
+    ? Object.values(runState.node_states).reduce((sum, n) => sum + (n.latency_ms || 0), 0)
+    : 0
+  const totalRetries = runState
+    ? Object.values(runState.node_states).reduce((sum, n) => sum + (n.retries_used || 0), 0)
+    : 0
 
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 px-4 py-5 sm:px-6">
-      <section className="rounded-lg border border-[#262F3D] bg-[#12161C] p-4">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <label
-              htmlFor="mode2-goal-input"
-              className="text-xs font-semibold tracking-tight text-[#F3F5F8]"
-            >
-              Mode 2 Orchestration Goal
-            </label>
-            <span className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 font-mono text-[10px] text-[#9AA4B2]">
-              2–6 NODE DAG · HYBRID HITL
-            </span>
-            {runState && (
-              <span className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 font-mono text-[10px] text-[#9AA4B2]">
-                {runState.run_id} · {runState.status}
-              </span>
-            )}
-          </div>
+    <main className="grid min-h-0 w-full flex-1 grid-cols-1 lg:grid-cols-[minmax(360px,40%)_1fr] lg:overflow-hidden">
+      {/* LEFT PANE — Goal Composer, Step Inspector / Tool List, Sticky Action Bar */}
+      <section
+        data-tour="prompt-composer"
+        className="flex min-h-0 flex-col border-b border-hairline bg-panel lg:border-b-0 lg:border-r"
+      >
+        {/* Composer Header */}
+        <div className="shrink-0 border-b border-hairline px-4 py-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <label
+                htmlFor="mode2-goal-input"
+                className="block text-[14px] font-semibold tracking-tight text-ink"
+              >
+                Plan a Multi-Tool Task
+              </label>
+              <p className="mt-0.5 text-[12px] leading-snug text-ink-secondary">
+                Splits complex goals into clear steps and picks the right tool for each step.
+              </p>
+            </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
+            <div className="flex shrink-0 items-center gap-1.5">
+              {showExitDemo && (
+                <button
+                  type="button"
+                  onClick={() => onExitDemo?.()}
+                  className="rounded-[4px] border border-warn/45 bg-warn/10 px-2 py-0.5 font-mono text-[10px] font-medium text-warn transition-colors duration-150 hover:border-warn/75 hover:bg-warn/15 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-warn/60"
+                >
+                  Exit Demo / New Prompt
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowRegistry((prev) => !prev)}
+                aria-expanded={showRegistry}
+                className={`rounded-[4px] border px-2 py-0.5 text-[10px] font-medium tabular-nums transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/40 ${
+                  showRegistry
+                    ? 'border-hairline-strong bg-surface-hover text-ink'
+                    : 'border-hairline bg-canvas text-ink-secondary hover:border-hairline-strong hover:text-ink'
+                }`}
+              >
+                Tools ({registryTools.length})
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Flexible Goal Editor */}
+        <div
+          className={`flex flex-col bg-panel ${
+            showLowerPanel ? 'h-[120px] shrink-0' : 'min-h-[200px] flex-1 lg:min-h-0'
+          }`}
+        >
+          <textarea
+            id="mode2-goal-input"
+            value={goal}
+            onChange={(e) => {
+              const nextValue = e.target.value
+              setGoal(nextValue)
+              setReplayNotice(null)
+              if (demoActive || Boolean(runState?.served_from_replay)) {
                 abortRef.current?.abort()
-                setGoal(PRESET_MVP_GOAL)
+                setLoading(false)
+                setExecuting(false)
+                setValidatingHandoff(false)
                 setError(null)
                 setHandoffWarning(null)
                 setRunState(null)
                 setSelectedNodeId(null)
+                setNodes([])
+                setEdges([])
                 setStreamedBuffers({})
+                setCopiedPrompt(false)
                 setDrawerDismissed(false)
                 setRecordingState('idle')
                 laidOutRunIdRef.current = null
+                hydratedRunIdRef.current = null
                 persistActiveRunId(null)
                 onRunIdChange?.(null)
-              }}
-              className="rounded border border-[#262F3D] bg-[#0B0D10] px-2 py-1 font-mono text-[10px] text-[#9AA4B2] transition-colors duration-150 hover:bg-[#1B212B] hover:text-[#F3F5F8]"
-            >
-              Load MVP Stack Preset
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowRegistry((prev) => !prev)}
-              className="rounded border border-[#262F3D] bg-[#0B0D10] px-2 py-1 font-mono text-[10px] text-[#9AA4B2] transition-colors duration-150 hover:bg-[#1B212B] hover:text-[#F3F5F8]"
-            >
-              Tool Registry ({registryTools.length})
-            </button>
-          </div>
-        </div>
-
-        <textarea
-          id="mode2-goal-input"
-          value={goal}
-          onChange={(e) => setGoal(e.target.value)}
-          onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-              e.preventDefault()
-              void handlePlan()
-            }
-          }}
-          rows={2}
-          placeholder="Describe a multi-tool task to decompose into a verified 2–6 node DAG..."
-          className="w-full resize-none rounded border border-[#262F3D] bg-[#0B0D10] px-3 py-2 text-sm text-[#F3F5F8] placeholder-[#667085] transition-colors duration-150 focus:border-[#10B981] focus:outline-none"
-        />
-
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#9AA4B2]">
-            <input
-              type="checkbox"
-              checked={allowDiscovery}
-              onChange={(e) => setAllowDiscovery(e.target.checked)}
-              className="h-3.5 w-3.5 accent-[#10B981]"
-            />
-            <span>Live web discovery (Exa → Tavily → ddgs + HTTP 200 gate)</span>
-          </label>
-
-          <div className="flex items-center gap-2.5">
-            <span className="hidden font-mono text-[10px] text-[#667085] sm:inline">
-              Ctrl/Cmd + Enter
-            </span>
-            <button
-              type="button"
-              onClick={() => void handlePlan()}
-              disabled={loading || executing || !goal.trim()}
-              className="inline-flex items-center gap-1.5 rounded border border-[#262F3D] bg-[#1B212B] px-3 py-1.5 text-xs font-semibold text-[#F3F5F8] transition-colors duration-150 hover:border-[#10B981]/60 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {loading ? 'Planning DAG...' : 'Plan DAG'}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleExecute()}
-              disabled={
-                !runState ||
-                executing ||
-                loading ||
-                runState.status === 'AWAITING_HANDOFF' ||
-                runState.status === 'COMPLETED' ||
-                runState.status === 'FAILED'
+                onCustomPromptEdit?.()
               }
-              className="inline-flex items-center gap-1.5 rounded bg-[#10B981] px-3.5 py-1.5 text-xs font-semibold text-[#0B0D10] transition-colors duration-150 hover:bg-[#0EA571] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <svg
-                className={`h-3.5 w-3.5 translate-x-[1px] ${executing ? 'animate-pulse' : ''}`}
-                viewBox="0 0 24 24"
-                fill="currentColor"
-                aria-hidden="true"
-              >
-                <path d="M8 5v14l11-7z" />
-              </svg>
-              {executing ? 'Executing...' : 'Execute Workflow'}
-            </button>
-          </div>
+            }}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                e.preventDefault()
+                void handlePlan()
+              }
+            }}
+            placeholder='Describe a bigger goal (e.g. "Launch a free website with login and database")...'
+            className="min-h-0 w-full flex-1 resize-none overflow-y-auto bg-transparent px-4 py-3 text-[14px] leading-relaxed text-ink placeholder:text-ink-disabled focus:outline-none"
+          />
         </div>
 
-        {error && (
-          <div className="mt-3 rounded border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 font-mono text-xs text-[#EF4444]">
-            {error}
-          </div>
-        )}
-      </section>
-
-      {runState && (
-        <section
-          data-testid="mode2-telemetry-strip"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#262F3D] bg-[#12161C] px-4 py-2 font-mono text-[11px]"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 text-[#F3F5F8]">
-              {runState.selected_executor_model}
+        {/* Web Discovery Toggle Row */}
+        <div className="shrink-0 border-t border-hairline bg-canvas/40 px-4 py-2">
+          <label className="group inline-flex cursor-pointer items-center gap-2 text-[11px] text-ink-secondary">
+            <span className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+              <input
+                type="checkbox"
+                checked={allowDiscovery}
+                onChange={(e) => setAllowDiscovery(e.target.checked)}
+                className="peer sr-only"
+              />
+              <span className="h-3.5 w-3.5 rounded-[3px] border border-hairline-strong bg-canvas transition-colors duration-150 peer-checked:border-ink peer-checked:bg-ink peer-focus-visible:ring-1 peer-focus-visible:ring-ink/60" />
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 12 12"
+                fill="none"
+                className="pointer-events-none absolute h-2.5 w-2.5 text-canvas opacity-0 transition-opacity duration-150 peer-checked:opacity-100"
+              >
+                <path
+                  d="M2.5 6.25L5 8.75L9.5 3.5"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
             </span>
-            <span className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 text-[#10B981]">
-              {Object.values(runState.node_states).reduce((sum, n) => sum + (n.latency_ms || 0), 0)}{' '}
-              ms
-            </span>
-            <span className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 text-[#9AA4B2]">
-              retries:{' '}
-              {Object.values(runState.node_states).reduce(
-                (sum, n) => sum + (n.retries_used || 0),
-                0,
-              )}
-            </span>
-            <span className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 text-[#9AA4B2]">
-              status: {runState.status}
-            </span>
-            {runState.served_from_replay && (
-              <span className="rounded border border-[#F59E0B]/60 bg-[#F59E0B]/15 px-1.5 py-0.5 font-medium text-[#F59E0B]">
-                REPLAY
+            <span className="transition-colors duration-150 group-hover:text-ink">
+              Search live web for verified tool links{' '}
+              <span className="font-mono text-[10px] text-ink-disabled">
+                · Exa / Tavily / ddgs
               </span>
-            )}
-          </div>
-          {runState.status === 'COMPLETED' && (
-            <button
-              type="button"
-              onClick={() => void handleRecordReplay()}
-              disabled={recordingState === 'saving' || recordingState === 'saved'}
-              className="rounded border border-[#262F3D] bg-[#1B212B] px-2.5 py-1 text-[10px] text-[#F3F5F8] transition-colors duration-150 hover:border-[#10B981]/60 disabled:opacity-60"
-            >
-              {recordingState === 'saving'
-                ? 'Recording...'
-                : recordingState === 'saved'
-                  ? 'Saved to Replay'
-                  : recordingState === 'error'
-                    ? 'Retry Record'
-                    : 'Record to Replay'}
-            </button>
-          )}
-        </section>
-      )}
-
-      {activeHandoff && !drawerDismissed && (
-        <HandoffDrawer
-          key={activeHandoff.interrupt_id}
-          handoff={activeHandoff}
-          validating={validatingHandoff}
-          warningMessage={handoffWarning}
-          onClose={() => setDrawerDismissed(true)}
-          onResume={handleResume}
-        />
-      )}
-
-      {activeHandoff && drawerDismissed && (
-        <button
-          type="button"
-          onClick={() => setDrawerDismissed(false)}
-          className="rounded-lg border border-[#F59E0B]/60 bg-[#F59E0B]/10 px-4 py-2 text-left font-mono text-xs text-[#F59E0B] transition-colors duration-150 hover:bg-[#F59E0B]/20"
-        >
-          Paused at {activeHandoff.node_id} ({activeHandoff.tool_name}) — Click to reopen Handoff Drawer
-        </button>
-      )}
-
-      {showRegistry && (
-        <section className="rounded-lg border border-[#262F3D] bg-[#12161C] p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-xs font-semibold text-[#F3F5F8]">
-              Seeded 2026 Tool Registry (metadata only)
-            </h2>
-            <span className="font-mono text-[10px] text-[#667085]">
-              {registryTools.length} entries
             </span>
+          </label>
+        </div>
+
+        {/* Lower Left Panel: Tool List OR Selected Step Details */}
+        {showRegistry ? (
+          <div className="flex min-h-[200px] flex-1 flex-col overflow-hidden border-t border-hairline lg:min-h-0">
+            <div className="flex h-7 shrink-0 items-center justify-between border-b border-hairline bg-canvas/60 px-4 text-[10px] font-medium text-ink-secondary">
+              <span>Available Tools</span>
+              <span className="font-mono tabular-nums text-ink-disabled">
+                {localTools.length} automatic · {externalTools.length} manual
+              </span>
+            </div>
+            <div className="min-h-0 flex-1 divide-y divide-hairline overflow-y-auto overscroll-contain">
+              {registryTools.map((tool) => {
+                const isAuto = tool.execution_mode === 'auto_exec'
+                return (
+                  <div key={tool.id} className="px-4 py-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-medium text-ink">
+                        {tool.name}
+                      </span>
+                      <span
+                        title={tool.execution_mode}
+                        className={`shrink-0 rounded-[4px] border px-1.5 py-0.5 text-[10px] font-medium ${
+                          isAuto
+                            ? 'border-accent/40 bg-accent/10 text-accent'
+                            : 'border-warn/40 bg-warn/10 text-warn'
+                        }`}
+                      >
+                        {isAuto ? 'Runs Automatically' : 'Manual Step'}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 line-clamp-2 text-[11px] text-ink-secondary">
+                      {tool.free_tier_summary}
+                    </p>
+                    <a
+                      href={tool.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-1 inline-block max-w-full truncate font-mono text-[10px] text-ink-disabled hover:text-ink"
+                    >
+                      {tool.url}
+                    </a>
+                  </div>
+                )
+              })}
+            </div>
           </div>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {registryTools.map((tool) => {
-              const isAuto = tool.execution_mode === 'auto_exec'
-              return (
-                <div
-                  key={tool.id}
-                  className="rounded border border-[#262F3D] bg-[#0B0D10] p-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-medium text-[#F3F5F8]">
-                      {tool.name}
-                    </span>
+        ) : plan ? (
+          <div className="flex min-h-[200px] flex-1 flex-col overflow-hidden border-t border-hairline lg:min-h-0">
+            <div className="flex h-7 shrink-0 items-center justify-between border-b border-hairline bg-canvas/60 px-4 text-[10px] font-medium text-ink-secondary">
+              <span>Selected Step Details</span>
+              {selectedNode && (
+                <span className="font-mono tabular-nums text-ink-disabled">
+                  {selectedNode.node_id} · ?run_id=
+                </span>
+              )}
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 text-xs">
+              {selectedNode ? (
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-2 border-b border-hairline pb-2.5">
+                    <div className="min-w-0">
+                      <div className="font-mono text-[10px] tabular-nums text-ink-secondary">
+                        {selectedNode.node_id} · {selectedNode.execution_mode}
+                      </div>
+                      <h3 className="mt-0.5 text-[13px] font-semibold text-ink">
+                        {selectedNode.title}
+                      </h3>
+                    </div>
                     <span
-                      className={`shrink-0 rounded border px-1 py-0.5 font-mono text-[9px] ${
-                        isAuto
-                          ? 'border-[#10B981]/40 bg-[#10B981]/10 text-[#10B981]'
-                          : 'border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#F59E0B]'
+                      className={`shrink-0 rounded-[4px] border px-1.5 py-0.5 text-[10px] font-medium ${
+                        selectedNodeState?.status === 'FAILED'
+                          ? 'border-danger/50 bg-danger/12 text-danger'
+                          : selectedNodeState?.status === 'AWAITING_HANDOFF'
+                            ? 'border-warn/50 bg-warn/12 text-warn'
+                            : selectedNode.execution_mode === 'auto_exec'
+                              ? 'border-accent/40 bg-accent/10 text-accent'
+                              : 'border-warn/40 bg-warn/10 text-warn'
                       }`}
                     >
-                      {tool.execution_mode}
+                      {selectedNodeState?.status
+                        ? selectedNodeState.status
+                        : selectedNode.execution_mode === 'auto_exec'
+                          ? 'Runs Automatically'
+                          : 'Manual Step'}
                     </span>
                   </div>
-                  <p className="mt-1 line-clamp-2 text-[11px] text-[#9AA4B2]">
-                    {tool.free_tier_summary}
-                  </p>
-                  <a
-                    href={tool.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-1.5 inline-block truncate font-mono text-[10px] text-[#667085] hover:text-[#10B981]"
-                  >
-                    {tool.url}
-                  </a>
-                </div>
-              )
-            })}
-          </div>
-        </section>
-      )}
 
-      {plan ? (
-        <section className="grid gap-4 lg:grid-cols-[1fr_360px]">
-          <div className="flex flex-col overflow-hidden rounded-lg border border-[#262F3D] bg-[#12161C]">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#262F3D] px-4 py-2.5">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="truncate text-sm font-semibold text-[#F3F5F8]">
-                    {plan.workflow_title}
-                  </h2>
-                  {(runState?.served_from_replay || plan.served_from_replay) && (
-                    <span className="rounded border border-[#F59E0B]/50 bg-[#F59E0B]/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#F59E0B]">
-                      REPLAY MODE
-                    </span>
-                  )}
-                </div>
-                <p className="truncate text-xs text-[#9AA4B2]">{plan.goal_summary}</p>
-              </div>
-              <div className="flex items-center gap-2 font-mono text-[10px]">
-                <span className="rounded border border-[#10B981]/30 bg-[#10B981]/10 px-1.5 py-0.5 text-[#10B981]">
-                  {autoCount} auto_exec
-                </span>
-                <span className="rounded border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-1.5 py-0.5 text-[#F59E0B]">
-                  {handoffCount} guided_handoff
-                </span>
-              </div>
-            </div>
-
-            <div className="h-[460px] w-full bg-[#0B0D10]">
-              <ReactFlow
-                nodes={nodes}
-                edges={edges}
-                nodeTypes={nodeTypes}
-                onNodesChange={onNodesChange}
-                onEdgesChange={onEdgesChange}
-                onNodeClick={(_, node) => setSelectedNodeId(node.id)}
-                nodesDraggable={false}
-                nodesConnectable={false}
-                elementsSelectable
-                fitView
-                fitViewOptions={{ padding: 0.2 }}
-                proOptions={{ hideAttribution: true }}
-              >
-                <Background
-                  variant={BackgroundVariant.Dots}
-                  gap={20}
-                  size={1}
-                  color="#262F3D"
-                />
-                <Controls showInteractive={false} />
-              </ReactFlow>
-            </div>
-          </div>
-
-          <aside className="flex flex-col rounded-lg border border-[#262F3D] bg-[#12161C] p-4">
-            {selectedNode ? (
-              <>
-                <div className="flex items-start justify-between gap-2 border-b border-[#262F3D] pb-3">
                   <div>
-                    <div className="font-mono text-[10px] text-[#667085]">
-                      {selectedNode.node_id} · {selectedNode.tool_id}
+                    <div className="text-[11px] font-medium text-ink-secondary">
+                      Chosen Tool &amp; Why
                     </div>
-                    <h3 className="mt-1 text-sm font-semibold text-[#F3F5F8]">
-                      {selectedNode.title}
-                    </h3>
-                  </div>
-                  <span
-                    className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
-                      selectedNodeState?.status === 'FAILED'
-                        ? 'border-[#EF4444]/50 bg-[#EF4444]/15 text-[#EF4444]'
-                        : selectedNodeState?.status === 'AWAITING_HANDOFF'
-                          ? 'border-[#F59E0B]/50 bg-[#F59E0B]/15 text-[#F59E0B]'
-                          : selectedNode.execution_mode === 'auto_exec'
-                            ? 'border-[#10B981]/40 bg-[#10B981]/10 text-[#10B981]'
-                            : 'border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#F59E0B]'
-                    }`}
-                  >
-                    {selectedNodeState?.status ?? selectedNode.execution_mode}
-                  </span>
-                </div>
-
-                <div className="mt-3 space-y-3 overflow-y-auto text-xs">
-                  <div>
-                    <div className="font-mono text-[10px] uppercase tracking-wider text-[#667085]">
-                      Tool &amp; Rationale
-                    </div>
-                    <div className="mt-0.5 font-medium text-[#F3F5F8]">
+                    <div className="mt-0.5 font-medium text-ink">
                       {selectedNode.tool_name}
                     </div>
-                    <p className="mt-0.5 leading-relaxed text-[#9AA4B2]">
+                    <p className="mt-0.5 leading-relaxed text-ink-secondary">
                       {selectedNode.rationale}
                     </p>
                   </div>
 
                   {selectedNode.execution_mode === 'guided_handoff' && (
                     <div>
-                      <div className="font-mono text-[10px] uppercase tracking-wider text-[#667085]">
-                        Verified URL
+                      <div className="text-[11px] font-medium text-ink-secondary">
+                        Verified Tool Link
                       </div>
                       {selectedNode.official_url ? (
                         <a
                           href={selectedNode.official_url}
                           target="_blank"
                           rel="noreferrer"
-                          className="mt-0.5 inline-block break-all font-mono text-[11px] text-[#10B981] hover:underline"
+                          className="mt-0.5 inline-block break-all font-mono text-[11px] text-accent hover:underline"
                         >
                           {selectedNode.official_url}
                         </a>
                       ) : (
-                        <span className="mt-0.5 block font-mono text-[11px] text-[#667085]">
+                        <span className="mt-0.5 block font-mono text-[11px] text-ink-secondary">
                           local-only
                         </span>
                       )}
@@ -972,24 +997,24 @@ export function Mode2Workspace({
                   )}
 
                   {selectedNodeState?.verification_report && (
-                    <div className="rounded border border-[#262F3D] bg-[#0B0D10] p-2.5">
-                      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
-                        <span className="uppercase tracking-wider text-[#9AA4B2]">
-                          Inter-Step Verification
+                    <div className="rounded-[5px] border border-hairline bg-canvas p-2.5">
+                      <div className="mb-1 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] tabular-nums">
+                        <span className="text-ink-secondary">
+                          Step Check Result
                         </span>
                         <span
-                          className={`rounded border px-1.5 py-0.5 font-semibold ${
+                          className={`rounded-[4px] border px-1.5 py-0.5 font-semibold ${
                             selectedNodeState.verification_report.passed
-                              ? 'border-[#10B981]/50 bg-[#10B981]/15 text-[#10B981]'
-                              : 'border-[#EF4444]/50 bg-[#EF4444]/15 text-[#EF4444]'
+                              ? 'border-accent/50 bg-accent/12 text-accent'
+                              : 'border-danger/50 bg-danger/12 text-danger'
                           }`}
                         >
                           {selectedNodeState.verification_report.passed ? 'PASS' : 'FAIL'} ·{' '}
                           {Math.round(selectedNodeState.verification_report.overall_score * 100)}%
                         </span>
                       </div>
-                      <div className="font-mono text-[10px] text-[#667085]">
-                        verifier: {selectedNodeState.verification_report.verifier_family} · det:{' '}
+                      <div className="font-mono text-[10px] tabular-nums text-ink-disabled">
+                        checker: {selectedNodeState.verification_report.verifier_family} · tests:{' '}
                         {selectedNodeState.verification_report.deterministic_passed ? 'pass' : 'fail'}{' '}
                         · retries: {selectedNodeState.retries_used}
                       </div>
@@ -998,13 +1023,11 @@ export function Mode2Workspace({
                           {selectedNodeState.verification_report.issues.map((iss) => (
                             <li
                               key={iss.issue_id}
-                              className="rounded border border-[#262F3D] bg-[#12161C] p-1.5 text-[11px] text-[#F3F5F8]"
+                              className="rounded-[4px] border border-hairline bg-panel p-1.5 text-[11px] text-ink"
                             >
                               <span
                                 className={`mr-1.5 font-mono text-[10px] ${
-                                  iss.severity === 'blocking'
-                                    ? 'text-[#EF4444]'
-                                    : 'text-[#F59E0B]'
+                                  iss.severity === 'blocking' ? 'text-danger' : 'text-warn'
                                 }`}
                               >
                                 [{iss.severity}]
@@ -1018,17 +1041,18 @@ export function Mode2Workspace({
                   )}
 
                   {selectedNodeState?.error_message && (
-                    <div className="rounded border border-[#EF4444]/50 bg-[#EF4444]/10 p-2 font-mono text-[11px] text-[#EF4444]">
+                    <div className="rounded-[5px] border border-danger/50 bg-danger/10 p-2 font-mono text-[11px] text-ink">
+                      <span className="mr-1.5 font-semibold text-danger">ERROR</span>
                       {selectedNodeState.error_message}
                     </div>
                   )}
 
                   {selectedOutput && (
                     <div>
-                      <div className="mb-1 font-mono text-[10px] uppercase tracking-wider text-[#667085]">
-                        Node Output
+                      <div className="mb-1 text-[11px] font-medium text-ink-secondary">
+                        Step Output
                       </div>
-                      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-[#262F3D] bg-[#0B0D10] p-2.5 font-mono text-[11px] leading-relaxed text-[#F3F5F8]">
+                      <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-[5px] border border-hairline bg-canvas p-2.5 font-mono text-[11px] leading-relaxed text-ink">
                         {selectedOutput}
                       </pre>
                     </div>
@@ -1036,43 +1060,272 @@ export function Mode2Workspace({
 
                   <div>
                     <div className="mb-1 flex items-center justify-between">
-                      <span className="font-mono text-[10px] uppercase tracking-wider text-[#667085]">
-                        Outbound Prompt Preview
+                      <span className="text-[11px] font-medium text-ink-secondary">
+                        Instructions Sent to This Step
                       </span>
                       <button
                         type="button"
                         onClick={() =>
                           void handleCopyPrompt(selectedNode.outbound_prompt_preview)
                         }
-                        className="rounded border border-[#262F3D] bg-[#0B0D10] px-1.5 py-0.5 font-mono text-[10px] text-[#9AA4B2] transition-colors duration-150 hover:bg-[#1B212B] hover:text-[#F3F5F8]"
+                        className="rounded-[4px] border border-hairline bg-canvas px-1.5 py-0.5 text-[10px] text-ink-secondary transition-colors duration-150 hover:border-hairline-strong hover:bg-surface-hover hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/40"
                       >
                         {copiedPrompt ? 'Copied' : 'Copy'}
                       </button>
                     </div>
-                    <pre className="max-h-36 overflow-auto whitespace-pre-wrap rounded border border-[#262F3D] bg-[#0B0D10] p-2.5 font-mono text-[11px] leading-relaxed text-[#F3F5F8]">
+                    <pre className="max-h-32 overflow-auto whitespace-pre-wrap rounded-[5px] border border-hairline bg-canvas p-2.5 font-mono text-[11px] leading-relaxed text-ink">
                       {selectedNode.outbound_prompt_preview}
                     </pre>
                   </div>
                 </div>
-              </>
-            ) : (
-              <div className="flex h-full items-center justify-center text-center text-xs text-[#667085]">
-                Click any DAG node to inspect tool provenance, verification report, and output.
-              </div>
-            )}
-          </aside>
-        </section>
-      ) : (
-        <section className="flex h-[320px] flex-col items-center justify-center rounded-lg border border-dashed border-[#262F3D] bg-[#12161C]/50 px-6 text-center">
-          <div className="font-mono text-xs text-[#9AA4B2]">
-            No Mode 2 DAG plan generated yet.
+              ) : (
+                <p className="text-ink-secondary">
+                  Click any step on the map to see its tool, link, and output.
+                </p>
+              )}
+            </div>
           </div>
-          <p className="mt-1.5 max-w-md text-xs text-[#667085]">
-            Click <span className="font-mono text-[#F3F5F8]">Plan DAG</span> above to run
-            the Kahn-validated 2–6 node planner{replayMode ? ' in offline Replay Mode.' : '.'}
-          </p>
-        </section>
-      )}
+        ) : null}
+
+        {replayNotice && (
+          <div
+            role="alert"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-warn/55 bg-warn/10 px-4 py-2.5 text-xs text-ink"
+          >
+            <div className="min-w-0">
+              <span className="mr-2 rounded-[4px] border border-warn/55 bg-warn/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-warn">
+                OFFLINE DEMO
+              </span>
+              <span className="leading-snug">{replayNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setReplayNotice(null)
+                onDisableReplay?.()
+                void handlePlan({ goalText: goal, forceReplay: false })
+              }}
+              className="shrink-0 rounded-[5px] bg-cta px-2.5 py-1 text-[11px] font-semibold text-canvas transition-colors duration-150 hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50"
+            >
+              Run with Live AI
+            </button>
+          </div>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            className="shrink-0 border-t border-danger/50 bg-danger/10 px-4 py-2 text-xs text-ink"
+          >
+            <span className="mr-2 rounded-[4px] border border-danger/50 bg-danger/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-danger">
+              ERROR
+            </span>
+            <span className="font-mono leading-relaxed">{error}</span>
+          </div>
+        )}
+
+        {/* Sticky Bottom Action Bar */}
+        <div className="flex h-13 shrink-0 items-center justify-between gap-2 border-t border-hairline bg-panel px-4">
+          <span className="hidden items-center gap-1 font-mono text-[10px] text-ink-disabled sm:inline-flex">
+            <kbd className="rounded-[3px] border border-hairline bg-canvas px-1 py-0 text-ink-secondary">
+              Ctrl/⌘
+            </kbd>
+            <span>+</span>
+            <kbd className="rounded-[3px] border border-hairline bg-canvas px-1 py-0 text-ink-secondary">
+              ↵
+            </kbd>
+          </span>
+
+          <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
+            <button
+              type="button"
+              onClick={() => void handlePlan()}
+              disabled={loading || executing || !goal.trim()}
+              className={`inline-flex items-center gap-1.5 rounded-[5px] px-3 py-1.5 text-[12px] font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 disabled:cursor-not-allowed disabled:opacity-40 ${
+                runState
+                  ? 'border border-hairline-strong bg-canvas text-ink hover:bg-surface-hover'
+                  : 'bg-cta text-canvas hover:bg-cta-hover'
+              }`}
+            >
+              <span>{loading ? 'Building...' : 'Build Step-by-Step Plan'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleExecute()}
+              disabled={!canExecute}
+              className={`inline-flex items-center gap-1.5 rounded-[5px] px-3.5 py-1.5 text-[12px] font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/50 disabled:cursor-not-allowed disabled:opacity-40 ${
+                canExecute
+                  ? 'bg-cta text-canvas hover:bg-cta-hover'
+                  : 'border border-hairline bg-canvas text-ink-secondary'
+              }`}
+            >
+              <svg
+                className={`h-3 w-3 translate-x-[1px] ${executing ? 'animate-pulse' : ''}`}
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M4 2.75a.75.75 0 0 1 1.14-.64l8 5.25a.75.75 0 0 1 0 1.28l-8 5.25A.75.75 0 0 1 4 13.25V2.75Z" />
+              </svg>
+              <span>{executing ? 'Running...' : 'Run Plan'}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* RIGHT PANE — Full-Height React Flow v13 DAG Canvas + Docked HandoffDrawer */}
+      <section
+        data-tour="right-pane"
+        className="bg-workbench-grid relative flex min-h-[460px] flex-1 flex-col overflow-hidden lg:min-h-0"
+      >
+        {/* Top Telemetry Bar */}
+        {runState ? (
+          <div
+            data-testid="mode2-telemetry-strip"
+            className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-hairline bg-panel px-4 font-mono text-[11px] tabular-nums"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap">
+              {plan && (
+                <>
+                  <span
+                    className="min-w-0 truncate font-sans text-[12px] font-medium text-ink"
+                    title={plan.workflow_title}
+                  >
+                    {plan.workflow_title}
+                  </span>
+                  <span className="h-3.5 w-px shrink-0 bg-hairline" aria-hidden="true" />
+                </>
+              )}
+              <span className="shrink-0 whitespace-nowrap text-ink-secondary">
+                {autoCount} auto
+              </span>
+              <span className="shrink-0 whitespace-nowrap text-ink-secondary">
+                {handoffCount} manual
+              </span>
+              <span className="h-3.5 w-px shrink-0 bg-hairline" aria-hidden="true" />
+              <span className="shrink-0 whitespace-nowrap text-accent">
+                {totalLatencyMs} ms
+              </span>
+              <span className="shrink-0 whitespace-nowrap text-ink-secondary">
+                retries: {totalRetries}
+              </span>
+              <span
+                className={`shrink-0 whitespace-nowrap ${
+                  runState.status === 'COMPLETED'
+                    ? 'text-accent'
+                    : runState.status === 'AWAITING_HANDOFF'
+                      ? 'text-warn'
+                      : runState.status === 'FAILED'
+                        ? 'text-danger'
+                        : 'text-ink'
+                }`}
+              >
+                status: {runState.status}
+              </span>
+              {runState.served_from_replay && (
+                <span className="shrink-0 whitespace-nowrap rounded-[4px] border border-warn/50 bg-warn/12 px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                  REPLAY
+                </span>
+              )}
+            </div>
+
+            {runState.status === 'COMPLETED' && (
+              <button
+                type="button"
+                onClick={() => void handleRecordReplay()}
+                disabled={recordingState === 'saving' || recordingState === 'saved'}
+                className="shrink-0 whitespace-nowrap rounded-[4px] border border-hairline bg-canvas px-2 py-0.5 text-[10px] font-medium text-ink-secondary transition-colors duration-150 hover:border-hairline-strong hover:bg-surface-hover hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/40 disabled:opacity-60"
+              >
+                {recordingState === 'saving'
+                  ? 'Saving...'
+                  : recordingState === 'saved'
+                    ? 'Saved as Demo'
+                    : recordingState === 'error'
+                      ? 'Retry Save'
+                      : 'Save as Demo'}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-hairline bg-panel px-4 text-[11px] text-ink-secondary">
+            <span>Visual Workflow Map</span>
+            <span className="font-mono text-[10px] text-ink-disabled">
+              DAG · SQLite WAL · {registryTools.length} tools ready
+            </span>
+          </div>
+        )}
+
+        {/* Full-Height Canvas Stage */}
+        <div ref={canvasWrapperRef} className="relative h-full min-h-0 w-full flex-1">
+          {plan ? (
+            <ReactFlow
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={nodeTypes}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onNodeClick={(_, node) => {
+                setSelectedNodeId(node.id)
+                setShowRegistry(false)
+              }}
+              nodesDraggable={false}
+              nodesConnectable={false}
+              elementsSelectable
+              fitView
+              fitViewOptions={{ padding: 0.24, maxZoom: 1 }}
+              proOptions={{ hideAttribution: true }}
+            >
+              <AutoFitView
+                containerRef={canvasWrapperRef}
+                fitTrigger={`${runState?.run_id ?? ''}:${nodes.length}:${Boolean(activeHandoff && !drawerDismissed)}`}
+              />
+              <Background
+                variant={BackgroundVariant.Dots}
+                gap={20}
+                size={1}
+                color="rgba(255,255,255,0.06)"
+              />
+              <Controls showInteractive={false} />
+            </ReactFlow>
+          ) : (
+            <div className="flex h-full w-full flex-col items-center justify-center px-6 text-center">
+              <p className="text-[13px] font-medium text-ink">
+                Describe a multi-tool goal on the left to build your visual plan
+              </p>
+              <p className="mt-1.5 font-mono text-[10px] tabular-nums text-ink-disabled">
+                {registryTools.length > 0
+                  ? `${registryTools.length} tools indexed (${localTools.length} auto_exec · ${externalTools.length} guided_handoff) · SQLite WAL saved`
+                  : '2–6 step DAG · Refresh-safe SQLite WAL persistence'}
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Docked HandoffDrawer inside the right pane */}
+        {activeHandoff && !drawerDismissed && (
+          <div className="flex max-h-[52%] shrink-0 flex-col overflow-hidden border-t border-warn/60 bg-elevated">
+            <HandoffDrawer
+              key={activeHandoff.interrupt_id}
+              handoff={activeHandoff}
+              validating={validatingHandoff}
+              warningMessage={handoffWarning}
+              onClose={() => setDrawerDismissed(true)}
+              onResume={handleResume}
+            />
+          </div>
+        )}
+
+        {activeHandoff && drawerDismissed && (
+          <button
+            type="button"
+            onClick={() => setDrawerDismissed(false)}
+            className="shrink-0 border-t border-warn/60 bg-warn/12 px-4 py-2 text-left text-xs font-medium text-warn transition-colors duration-150 hover:bg-warn/18 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-warn/60"
+          >
+            Your Turn: {activeHandoff.tool_name} ({activeHandoff.node_id}) — Click to reopen instructions
+          </button>
+        )}
+      </section>
     </main>
   )
 }

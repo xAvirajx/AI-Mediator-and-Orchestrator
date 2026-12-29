@@ -3,11 +3,17 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.config import get_settings
 from backend.app.mode1.deterministic import is_monty_ready
+from backend.app.router.byok import (
+    ByokContext,
+    extract_byok_context,
+    list_byok_providers,
+    test_byok_connection,
+)
 from backend.app.router.providers import list_model_catalog, refresh_openrouter_models
 from backend.app.storage.sqlite_store import SQLiteStore
 
@@ -18,6 +24,12 @@ class RecordReplayRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     label: str = Field(..., min_length=2, max_length=120)
+
+
+class ByokTestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_id: str = Field(default="", max_length=200)
 
 
 def _get_store(request: Request) -> SQLiteStore:
@@ -44,6 +56,27 @@ async def get_models(refresh: bool = Query(default=False)) -> dict[str, Any]:
     if refresh:
         await refresh_openrouter_models(settings)
     return {"models": list_model_catalog(settings)}
+
+
+@router.get("/byok/providers")
+async def get_byok_providers() -> dict[str, Any]:
+    return {"providers": list_byok_providers()}
+
+
+@router.post("/byok/test")
+async def test_byok_key(
+    body: ByokTestRequest,
+    response: Response,
+    byok: ByokContext | None = Depends(extract_byok_context),
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    if byok is None:
+        raise HTTPException(
+            status_code=400,
+            detail="X-User-API-Key header is required to test a key.",
+        )
+    byok_with_model = byok.with_model_id(body.model_id) if body.model_id else byok
+    return await test_byok_connection(byok_with_model)
 
 
 @router.get("/replay/fixtures")

@@ -5,7 +5,7 @@ import json
 from collections.abc import AsyncIterator
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.sse import EventSourceResponse, format_sse_event
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai.exceptions import (
@@ -32,7 +32,13 @@ from backend.app.mode2.runner import (
     run_workflow_stream,
     sanitize_error_message,
 )
-from backend.app.router.providers import validate_model_id
+from backend.app.router.byok import (
+    ByokContext,
+    build_byok_model,
+    extract_byok_context,
+    infer_byok_family,
+)
+from backend.app.router.providers import is_banned_model, validate_model_id
 from backend.app.schemas import DAGPlan
 from backend.app.storage.sqlite_store import SQLiteStore
 
@@ -54,8 +60,13 @@ def _get_run_lock(run_id: str) -> asyncio.Lock:
 
 
 class _LockedSSE(EventSourceResponse):
-    def __init__(self, content: AsyncIterator[bytes], lock: asyncio.Lock) -> None:
-        super().__init__(content)
+    def __init__(
+        self,
+        content: AsyncIterator[bytes],
+        lock: asyncio.Lock,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        super().__init__(content, headers=headers)
         self._lock = lock
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -115,8 +126,34 @@ async def list_tools() -> dict[str, Any]:
 async def create_mode2_plan(
     body: Mode2PlanRequest,
     request: Request,
+    response: Response,
+    byok: ByokContext | None = Depends(extract_byok_context),
 ) -> dict[str, Any]:
-    if body.executor_model is not None:
+    if byok is not None:
+        response.headers["Cache-Control"] = "no-store"
+
+    active_secrets = [byok.api_key] if byok is not None else None
+    byok_model = None
+    safe_executor_model = body.executor_model
+
+    if byok is not None and not body.replay_mode:
+        byok_ctx = byok.with_model_id(body.executor_model or byok.model_id)
+        if not byok_ctx.model_id:
+            raise HTTPException(
+                status_code=422,
+                detail="executor_model is required when using a BYOK key.",
+            )
+        if is_banned_model(byok_ctx.model_id):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Model ID is deprecated/banned: {byok_ctx.model_id}",
+            )
+        safe_executor_model = byok_ctx.display_model_id
+        try:
+            byok_model = build_byok_model(byok_ctx)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    elif body.executor_model is not None:
         try:
             validate_model_id(body.executor_model)
         except ValueError as exc:
@@ -157,12 +194,15 @@ async def create_mode2_plan(
             registry_entries=registry_entries,
             settings=settings,
             allow_web_discovery=body.allow_web_discovery,
-            executor_model=body.executor_model,
+            executor_model=safe_executor_model,
+            model_override=byok_model,
         )
     except (ModelRequestTimeout, TimeoutError) as exc:
         raise HTTPException(
             status_code=504,
-            detail=sanitize_error_message(f"Planner timed out: {exc}"),
+            detail=sanitize_error_message(
+                f"Planner timed out: {exc}", extra_secrets=active_secrets
+            ),
         ) from exc
     except (
         ModelAPIError,
@@ -172,24 +212,35 @@ async def create_mode2_plan(
     ) as exc:
         raise HTTPException(
             status_code=502,
-            detail=sanitize_error_message(f"{type(exc).__name__}: {exc}"),
+            detail=sanitize_error_message(
+                f"{type(exc).__name__}: {exc}", extra_secrets=active_secrets
+            ),
         ) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=sanitize_error_message(exc)) from exc
+        raise HTTPException(
+            status_code=503,
+            detail=sanitize_error_message(exc, extra_secrets=active_secrets),
+        ) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=sanitize_error_message(exc)) from exc
+        raise HTTPException(
+            status_code=422,
+            detail=sanitize_error_message(exc, extra_secrets=active_secrets),
+        ) from exc
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(
             status_code=502,
-            detail=sanitize_error_message(f"DAG planning failed ({type(exc).__name__}): {exc}"),
+            detail=sanitize_error_message(
+                f"DAG planning failed ({type(exc).__name__}): {exc}",
+                extra_secrets=active_secrets,
+            ),
         ) from exc
 
     state = create_initial_run_state(
         plan=plan,
         user_goal=body.goal,
-        selected_executor_model=body.executor_model,
+        selected_executor_model=safe_executor_model,
         served_from_replay=False,
     )
     await store.save_workflow_run(state)
@@ -213,6 +264,7 @@ async def stream_mode2_run(
     run_id: str,
     body: Mode2StreamRequest,
     request: Request,
+    byok: ByokContext | None = Depends(extract_byok_context),
 ) -> EventSourceResponse:
     store: SQLiteStore = request.app.state.sqlite_store
     lock = _get_run_lock(run_id)
@@ -223,6 +275,11 @@ async def stream_mode2_run(
         )
     await lock.acquire()
 
+    byok_model = None
+    byok_family: str | None = None
+    active_secrets = [byok.api_key] if byok is not None else None
+    sse_headers = {"Cache-Control": "no-store"} if byok is not None else None
+
     try:
         state = await store.get_workflow_run(run_id)
         if state is None:
@@ -232,6 +289,11 @@ async def stream_mode2_run(
                 status_code=409,
                 detail="replay_mode is not allowed on a live run.",
             )
+        if byok is not None and not (body.replay_mode or state.served_from_replay):
+            byok_ctx = byok.with_model_id(state.selected_executor_model)
+            if byok_ctx.model_id:
+                byok_model = build_byok_model(byok_ctx)
+                byok_family = infer_byok_family(byok_ctx.provider, byok_ctx.model_id)
     except BaseException:
         if lock.locked():
             lock.release()
@@ -246,6 +308,9 @@ async def stream_mode2_run(
                 store=store,
                 replay_mode=body.replay_mode,
                 settings=settings,
+                executor_model_override=byok_model,
+                executor_family_override=byok_family,
+                extra_secrets=active_secrets,
             ):
                 yield format_sse_event(
                     event=event_name,
@@ -258,12 +323,12 @@ async def stream_mode2_run(
                     {
                         "run_id": run_id,
                         "error_type": type(exc).__name__,
-                        "message": sanitize_error_message(exc),
+                        "message": sanitize_error_message(exc, extra_secrets=active_secrets),
                     }
                 ),
             )
 
-    return _LockedSSE(_event_stream(), lock)
+    return _LockedSSE(_event_stream(), lock, headers=sse_headers)
 
 
 @router.post("/mode2/runs/{run_id}/nodes/{node_id}/resume")
@@ -272,6 +337,7 @@ async def resume_mode2_node(
     node_id: str,
     body: Mode2ResumeRequest,
     request: Request,
+    byok: ByokContext | None = Depends(extract_byok_context),
 ) -> EventSourceResponse:
     store: SQLiteStore = request.app.state.sqlite_store
     lock = _get_run_lock(run_id)
@@ -281,6 +347,11 @@ async def resume_mode2_node(
             detail=f"Workflow run '{run_id}' already has an active resume stream.",
         )
     await lock.acquire()
+
+    byok_model = None
+    byok_family: str | None = None
+    active_secrets = [byok.api_key] if byok is not None else None
+    sse_headers = {"Cache-Control": "no-store"} if byok is not None else None
 
     try:
         state = await store.get_workflow_run(run_id)
@@ -313,6 +384,11 @@ async def resume_mode2_node(
                     f"interrupt_id '{body.interrupt_id}'."
                 ),
             )
+        if byok is not None and not (body.replay_mode or state.served_from_replay):
+            byok_ctx = byok.with_model_id(state.selected_executor_model)
+            if byok_ctx.model_id:
+                byok_model = build_byok_model(byok_ctx)
+                byok_family = infer_byok_family(byok_ctx.provider, byok_ctx.model_id)
     except BaseException:
         if lock.locked():
             lock.release()
@@ -331,6 +407,9 @@ async def resume_mode2_node(
                 store=store,
                 replay_mode=body.replay_mode,
                 settings=settings,
+                executor_model_override=byok_model,
+                executor_family_override=byok_family,
+                extra_secrets=active_secrets,
             ):
                 yield format_sse_event(
                     event=event_name,
@@ -344,9 +423,9 @@ async def resume_mode2_node(
                         "run_id": run_id,
                         "node_id": node_id,
                         "error_type": type(exc).__name__,
-                        "message": sanitize_error_message(exc),
+                        "message": sanitize_error_message(exc, extra_secrets=active_secrets),
                     }
                 ),
             )
 
-    return _LockedSSE(_event_stream(), lock)
+    return _LockedSSE(_event_stream(), lock, headers=sse_headers)

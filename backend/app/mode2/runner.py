@@ -29,6 +29,7 @@ from backend.app.mode1.mediator import (
 from backend.app.mode1.verifier import resolve_answered_model_id, verify_with_cross_family
 from backend.app.mode2.registry import load_mcp_servers
 from backend.app.mode2.tools import build_scoped_toolset
+from backend.app.router.byok import sanitize_secret_text
 from backend.app.router.model_policy import (
     DEFAULT_EXECUTOR_MODEL,
     build_configured_chain_models,
@@ -68,27 +69,22 @@ _PLACEHOLDER_TOKEN_RE = re.compile(
 )
 _JSON_FENCE_RE = re.compile(r"```json\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 _BEARER_TOKEN_RE = re.compile(r"Bearer\s+[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE)
-_SECRET_KEY_RE = re.compile(
-    r"\b(?:sk|gsk|nvapi|tvly|ghp|gho|xoxb|xoxp)[-_][A-Za-z0-9\-._]{8,}\b|\bAIza[0-9A-Za-z\-_]{16,}\b"
-)
-_SECRET_HEADER_RE = re.compile(
-    r"(?i)\b(api[_-]?key|x-api-key|authorization)\s*[:=]\s*[^\s,;\"']+"
-)
 _IN_FLIGHT_NODE_STATUSES = frozenset({"RUNNING", "VERIFYING", "FIXING"})
 _MIN_INBOUND_CHARS = 12
 _MAX_NODE_FIX_PASSES = 2
 
 
-def sanitize_error_message(exc_or_msg: BaseException | str, max_len: int = 300) -> str:
-    """Strip Bearer/API-key-like secrets and cap length before persisting or emitting."""
-    raw = str(exc_or_msg)
-    cleaned = _BEARER_TOKEN_RE.sub("Bearer [REDACTED]", raw)
-    cleaned = _SECRET_HEADER_RE.sub(r"\1=[REDACTED]", cleaned)
-    cleaned = _SECRET_KEY_RE.sub("[REDACTED]", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    if len(cleaned) > max_len:
-        return cleaned[: max_len - 3].rstrip() + "..."
-    return cleaned
+def sanitize_error_message(
+    exc_or_msg: BaseException | str,
+    max_len: int = 300,
+    extra_secrets: list[str] | None = None,
+) -> str:
+    """Strip Bearer/API-key-like secrets and active BYOK keys before persisting or emitting."""
+    return sanitize_secret_text(
+        exc_or_msg,
+        max_len=max_len,
+        extra_secrets=extra_secrets,
+    )
 
 
 async def reconcile_stranded_nodes(state: WorkflowRunState, store: SQLiteStore) -> bool:
@@ -408,8 +404,9 @@ async def _fail_node_and_skip_downstream(
     error_type: str,
     message: str,
     working_output: str | None = None,
+    extra_secrets: list[str] | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
-    safe_message = sanitize_error_message(message)
+    safe_message = sanitize_error_message(message, extra_secrets=extra_secrets)
     node_state.status = "FAILED"
     node_state.error_message = safe_message
     state.status = "FAILED"
@@ -469,6 +466,8 @@ async def _continue_execution_loop(
     verifier_model_override: Model | None,
     verifier_model_id: str | None,
     fixer_model_override: Model | None,
+    executor_family_override: str | None = None,
+    extra_secrets: list[str] | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     use_replay = replay_mode or state.served_from_replay
     last_verified_output: str | None = state.final_output
@@ -636,7 +635,10 @@ async def _continue_execution_loop(
                 )
                 if executor_model_override is None:
                     primary_id = resolve_answered_model_id(answered, usable_chain, primary_id)
-                _, executor_family = infer_provider_and_family(primary_id)
+                if executor_family_override is not None:
+                    executor_family = executor_family_override
+                else:
+                    _, executor_family = infer_provider_and_family(primary_id)
 
             # RUNNING -> VERIFYING
             node_state.raw_output = raw_output
@@ -740,6 +742,7 @@ async def _continue_execution_loop(
                         f"with {report.blocking_count} blocking issue(s)."
                     ),
                     working_output=working_output,
+                    extra_secrets=extra_secrets,
                 ):
                     yield ev
                 return
@@ -773,8 +776,9 @@ async def _continue_execution_loop(
                 state=state,
                 node_state=node_state,
                 error_type=type(exc).__name__,
-                message=sanitize_error_message(exc),
+                message=sanitize_error_message(exc, extra_secrets=extra_secrets),
                 working_output=working_output,
+                extra_secrets=extra_secrets,
             ):
                 yield ev
             return
@@ -814,6 +818,8 @@ async def run_workflow_stream(
     verifier_model_override: Model | None = None,
     verifier_model_id: str | None = None,
     fixer_model_override: Model | None = None,
+    executor_family_override: str | None = None,
+    extra_secrets: list[str] | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     state = await store.get_workflow_run(run_id)
     if state is None:
@@ -872,6 +878,8 @@ async def run_workflow_stream(
         verifier_model_override=verifier_model_override,
         verifier_model_id=verifier_model_id,
         fixer_model_override=fixer_model_override,
+        executor_family_override=executor_family_override,
+        extra_secrets=extra_secrets,
     ):
         yield ev
 
@@ -890,6 +898,8 @@ async def resume_workflow_node_stream(
     verifier_model_override: Model | None = None,
     verifier_model_id: str | None = None,
     fixer_model_override: Model | None = None,
+    executor_family_override: str | None = None,
+    extra_secrets: list[str] | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     state = await store.get_workflow_run(run_id)
     if state is None:
@@ -980,7 +990,10 @@ async def resume_workflow_node_stream(
     if not use_replay and not force_accept:
         intent_spec = _build_node_intent_spec(node)
         det_result = await run_deterministic_checks(normalized, intent_spec)
-        _, executor_family = infer_provider_and_family(state.selected_executor_model)
+        if executor_family_override is not None:
+            executor_family = executor_family_override
+        else:
+            _, executor_family = infer_provider_and_family(state.selected_executor_model)
         report = await verify_with_cross_family(
             draft=det_result.cleaned_text,
             intent_spec=intent_spec,
@@ -1056,5 +1069,7 @@ async def resume_workflow_node_stream(
         verifier_model_override=verifier_model_override,
         verifier_model_id=verifier_model_id,
         fixer_model_override=fixer_model_override,
+        executor_family_override=executor_family_override,
+        extra_secrets=extra_secrets,
     ):
         yield ev

@@ -1,4 +1,7 @@
 import type {
+  ByokProviderInfo,
+  ByokStoredEntry,
+  ByokTestResponse,
   HealthResponse,
   HandoffPacket,
   IntentSpec,
@@ -15,6 +18,7 @@ import type {
   VerificationReport,
   WorkflowRunState,
 } from '../types/contracts'
+import { toByokHeaders } from '../utils/byokStore'
 
 async function extractErrorDetail(res: Response): Promise<string> {
   let detail = `HTTP ${res.status}`
@@ -190,6 +194,38 @@ export async function fetchModels(refresh = false): Promise<ModelInfo[]> {
   return data.models
 }
 
+export async function fetchByokProviders(): Promise<ByokProviderInfo[]> {
+  const res = await fetch('/api/v1/byok/providers')
+  if (!res.ok) throw new Error(`BYOK providers fetch failed: HTTP ${res.status}`)
+  const data = (await res.json()) as { providers: ByokProviderInfo[] }
+  return data.providers
+}
+
+export async function testByokKey(params: {
+  provider: string
+  apiKey: string
+  modelId: string
+  baseUrl?: string
+}): Promise<ByokTestResponse> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-User-API-Key': params.apiKey.trim(),
+    'X-User-Provider': params.provider.trim().toLowerCase(),
+  }
+  if (params.provider === 'custom_openai_compatible' && params.baseUrl?.trim()) {
+    headers['X-User-Base-URL'] = params.baseUrl.trim()
+  }
+  const res = await fetch('/api/v1/byok/test', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ model_id: params.modelId.trim() }),
+  })
+  if (!res.ok) {
+    throw new Error(await extractErrorDetail(res))
+  }
+  return res.json() as Promise<ByokTestResponse>
+}
+
 export async function fetchToolsRegistry(): Promise<ToolsRegistryResponse> {
   const res = await fetch('/api/v1/tools')
   if (!res.ok) throw new Error(`Tools registry fetch failed: HTTP ${res.status}`)
@@ -214,10 +250,15 @@ export async function recordReplayFixture(
 export async function postMode2Plan(
   body: Mode2PlanRequest,
   signal?: AbortSignal,
+  byok?: ByokStoredEntry | null,
 ): Promise<Mode2PlanResponse> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(body.replay_mode ? {} : toByokHeaders(byok)),
+  }
   const res = await fetch('/api/v1/mode2/plan', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
     signal,
   })
@@ -245,10 +286,15 @@ export async function streamWorkflowRun(
   body: { replay_mode?: boolean },
   handlers: Mode2SSEHandlers,
   signal?: AbortSignal,
+  byok?: ByokStoredEntry | null,
 ): Promise<void> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(body.replay_mode ? {} : toByokHeaders(byok)),
+  }
   const res = await fetch(`/api/v1/mode2/runs/${encodeURIComponent(runId)}/stream`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
     signal,
   })
@@ -263,12 +309,17 @@ export async function resumeWorkflowNode(
   body: Mode2ResumeRequest,
   handlers: Mode2SSEHandlers,
   signal?: AbortSignal,
+  byok?: ByokStoredEntry | null,
 ): Promise<void> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(body.replay_mode ? {} : toByokHeaders(byok)),
+  }
   const res = await fetch(
     `/api/v1/mode2/runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/resume`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(body),
       signal,
     },
@@ -282,10 +333,15 @@ export async function streamMode1Mediate(
   body: Mode1MediateRequest,
   handlers: Mode1SSEHandlers,
   signal?: AbortSignal,
+  byok?: ByokStoredEntry | null,
 ): Promise<void> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(body.replay_mode ? {} : toByokHeaders(byok)),
+  }
   const res = await fetch('/api/v1/mode1/mediate', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
     signal,
   })

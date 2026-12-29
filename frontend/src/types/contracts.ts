@@ -99,6 +99,29 @@ export interface ModelInfo {
   supports_native_json: boolean
 }
 
+export interface ByokProviderInfo {
+  id: string
+  display_name: string
+  console_url: string
+  example_models: string[]
+  requires_base_url: boolean
+}
+
+export interface ByokStoredEntry {
+  id: string
+  provider: string
+  modelId: string
+  apiKey: string
+  baseUrl?: string
+  persist: boolean
+}
+
+export interface ByokTestResponse {
+  ok: boolean
+  provider: string
+  message: string
+}
+
 export interface HealthResponse {
   status: string
   providers_configured: string[]

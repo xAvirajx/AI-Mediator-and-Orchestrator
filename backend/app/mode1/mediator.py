@@ -17,6 +17,12 @@ from backend.app.config import Settings, get_settings
 from backend.app.mode1.deterministic import MONTY_INFRA_ERRORS, run_deterministic_checks
 from backend.app.mode1.narrower import narrow_intent
 from backend.app.mode1.verifier import resolve_answered_model_id, verify_with_cross_family
+from backend.app.router.byok import (
+    ByokContext,
+    build_byok_model,
+    infer_byok_family,
+    sanitize_secret_text,
+)
 from backend.app.router.model_policy import (
     DEFAULT_EXECUTOR_MODEL,
     DEFAULT_FALLBACK_ON,
@@ -220,13 +226,26 @@ async def run_mode1_stream(
     verifier_model_override: Model | None = None,
     verifier_model_id: str | None = None,
     fixer_model_override: Model | None = None,
+    byok: ByokContext | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     cfg = settings or get_settings()
     run_id = f"m1_{uuid.uuid4().hex[:12]}"
     t0 = time.perf_counter()
     stage_latencies: dict[str, int] = {}
 
-    requested_executor = executor_model or DEFAULT_EXECUTOR_MODEL
+    byok_ctx: ByokContext | None = None
+    byok_model: Model | None = None
+    byok_family: str | None = None
+    if byok is not None:
+        raw_model = executor_model or byok.model_id
+        byok_ctx = byok.with_model_id(raw_model)
+        requested_executor = byok_ctx.display_model_id
+        byok_family = infer_byok_family(byok_ctx.provider, byok_ctx.model_id)
+        byok_model = build_byok_model(byok_ctx)
+        executor_model_override = byok_model
+        fixer_model_override = byok_model
+    else:
+        requested_executor = executor_model or DEFAULT_EXECUTOR_MODEL
     yield (
         "run_started",
         {
@@ -339,7 +358,10 @@ async def run_mode1_stream(
             usable_exec_chain,
             primary_id,
         )
-    _, executor_family = infer_provider_and_family(primary_id)
+    if byok_family is not None:
+        executor_family = byok_family
+    else:
+        _, executor_family = infer_provider_and_family(primary_id)
 
     raw_draft = "".join(chunks)
     stage_latencies["executing"] = int((time.perf_counter() - t_exec) * 1000)
@@ -361,7 +383,10 @@ async def run_mode1_stream(
             "run_error",
             {
                 "error_type": type(exc).__name__,
-                "message": f"Monty sandbox unavailable: {exc}",
+                "message": sanitize_secret_text(
+                    f"Monty sandbox unavailable: {exc}",
+                    extra_secrets=[byok_ctx.api_key] if byok_ctx else None,
+                ),
             },
         )
         return
