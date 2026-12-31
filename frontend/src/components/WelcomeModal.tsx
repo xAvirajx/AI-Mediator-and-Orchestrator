@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { BrandLogo } from './BrandLogo'
 
 interface WelcomeModalProps {
   open: boolean
@@ -36,7 +37,7 @@ export function WelcomeModal({ open, onStartTutorial, onSkip }: WelcomeModalProp
       >
         <div className="flex items-center justify-between gap-2 border-b border-hairline bg-panel px-5 py-3">
           <div className="flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-accent" aria-hidden="true" />
+            <BrandLogo size={18} className="shrink-0" />
             <span className="font-mono text-[11px] font-medium text-ink-secondary">
               First-Time Setup
             </span>

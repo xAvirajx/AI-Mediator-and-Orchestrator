@@ -375,6 +375,63 @@ test.describe('E2E — Plain-English Full-Viewport Workbench, Interactive Tutori
     expect(consoleErrors).toEqual([])
   })
 
+  test('Flow A2 (Single Answer): Running Preset 2 after Preset 1 transitions cleanly to Cross-Family Rollback', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = []
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        consoleErrors.push(msg.text())
+      }
+    })
+    page.on('pageerror', (err) => {
+      consoleErrors.push(err.message)
+    })
+
+    await page.addInitScript(() => {
+      localStorage.setItem('ai_mediator_tutorial_seen', '1')
+    })
+    await page.goto(BASE_URL, { waitUntil: 'networkidle' })
+
+    // Run Preset 1 first
+    await page.locator('header').getByRole('button', { name: /^Judge Demo$/i }).click()
+    await page.getByRole('button', { name: /Run Demo — Preset 1:\s*Monty Self-Fix/i }).click()
+
+    const telemetryStrip = page.getByTestId('telemetry-strip')
+    await expect(telemetryStrip).toBeVisible({ timeout: 15000 })
+    await expect(telemetryStrip).toContainText(/caught:\s*3/i)
+
+    // Toggle "See What Was Fixed" closed and open again (matches autoplay flow)
+    const diffSection = page.getByRole('region', { name: /See What Was Fixed/i })
+    await expect(diffSection).toBeVisible({ timeout: 10000 })
+    const diffToggle = diffSection.getByRole('button', { name: /See What Was Fixed/i })
+    await diffToggle.click()
+    await diffToggle.click()
+
+    // Now run Preset 2 from Judge Demo popover without exiting demo first
+    await page.locator('header').getByRole('button', { name: /^Judge Demo$/i }).click()
+    const popover = page.getByRole('dialog', { name: /Judge demo replay presets/i })
+    await expect(popover).toBeVisible()
+    await popover.getByRole('button', { name: /Run Demo — Preset 2:\s*Cross-Family Rollback/i }).click()
+    await expect(popover).toBeHidden()
+
+    // Verify Preset 2 actually replaced Preset 1
+    await expect(page.locator('#mode1-prompt-input')).toHaveValue(
+      /strict JSON incident triage summary/i,
+    )
+    await expect(telemetryStrip).toContainText(/ROLLBACK/i, { timeout: 15000 })
+    await expect(telemetryStrip).toContainText(/glm/i)
+    await expect(telemetryStrip).toContainText(/caught:\s*1/i)
+
+    // Ensure running Preset 1 again after Preset 2 also works
+    await page.locator('header').getByRole('button', { name: /^Judge Demo$/i }).click()
+    await page.getByRole('button', { name: /Run Demo — Preset 1:\s*Monty Self-Fix/i }).click()
+    await expect(page.locator('#mode1-prompt-input')).toHaveValue(/moving_average/i)
+    await expect(telemetryStrip).toContainText(/caught:\s*3/i, { timeout: 15000 })
+
+    expect(consoleErrors).toEqual([])
+  })
+
   test('Flow B (Multi-Step Plan): Preset 3 DAG pauses with Your Turn drawer, reloads from SQLite, unclipped header, custom prompt clears replay, and resumes to COMPLETED', async ({
     page,
     context,

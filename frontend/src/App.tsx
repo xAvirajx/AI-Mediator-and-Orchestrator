@@ -139,6 +139,7 @@ export function App() {
 
   const hydratedReplayRef = useRef<boolean>(false)
   const hadInitialUrlRunRef = useRef<boolean>(Boolean(getInitialRunId()))
+  const nextTriggerNonceRef = useRef<number>(0)
   const metaFetchInFlightRef = useRef<boolean>(false)
   const modelsLoadedRef = useRef<boolean>(false)
   const healthLoadedRef = useRef<boolean>(false)
@@ -229,10 +230,11 @@ export function App() {
     setInitialRunId(null)
     hadInitialUrlRunRef.current = false
     clearRunIdFromUrl()
-    setEscalatedGoal((prev) => ({
+    const nonce = ++nextTriggerNonceRef.current
+    setEscalatedGoal({
       text: promptText,
-      nonce: (prev?.nonce ?? 0) + 1,
-    }))
+      nonce,
+    })
     setActiveMode('mode2')
   }
 
@@ -240,54 +242,56 @@ export function App() {
     setReplayMode(true)
     setDemoActive(true)
     hydratedReplayRef.current = true
+    const nonce = ++nextTriggerNonceRef.current
 
     if (preset.mode === 'mode1') {
       setInitialRunId(null)
       hadInitialUrlRunRef.current = false
       clearRunIdFromUrl()
       setActiveMode('mode1')
-      setMode1PromptTrigger((prev) => ({
+      setMode1PromptTrigger({
         text: preset.promptText,
-        nonce: (prev?.nonce ?? 0) + 1,
+        nonce,
         autoRun: true,
         fixtureId: preset.id,
-      }))
+      })
       return
     }
 
     setInitialRunId(null)
     hadInitialUrlRunRef.current = false
     clearRunIdFromUrl()
-    setPresetMode2Trigger((prev) => ({
+    setPresetMode2Trigger({
       fixtureId: preset.id,
       goal: preset.promptText,
-      nonce: (prev?.nonce ?? 0) + 1,
-    }))
+      nonce,
+    })
     setActiveMode('mode2')
   }
 
   const handleLoadPresetPrompt = (preset: DemoPreset) => {
     setDemoActive(true)
+    const nonce = ++nextTriggerNonceRef.current
     if (preset.mode === 'mode1') {
       setInitialRunId(null)
       hadInitialUrlRunRef.current = false
       clearRunIdFromUrl()
       setActiveMode('mode1')
-      setMode1PromptTrigger((prev) => ({
+      setMode1PromptTrigger({
         text: preset.promptText,
-        nonce: (prev?.nonce ?? 0) + 1,
+        nonce,
         autoRun: false,
-      }))
+      })
       return
     }
 
     setInitialRunId(null)
     hadInitialUrlRunRef.current = false
     clearRunIdFromUrl()
-    setEscalatedGoal((prev) => ({
+    setEscalatedGoal({
       text: preset.promptText,
-      nonce: (prev?.nonce ?? 0) + 1,
-    }))
+      nonce,
+    })
     setActiveMode('mode2')
   }
 

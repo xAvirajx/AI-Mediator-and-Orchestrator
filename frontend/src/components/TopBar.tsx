@@ -3,6 +3,7 @@ import type { ByokProviderInfo, ByokStoredEntry, ModelInfo } from '../types/cont
 import { formatByokOptionLabel } from '../utils/byokStore'
 import { formatModelOptionLabel } from '../utils/modelLabels'
 import type { Theme } from '../utils/theme'
+import { BrandLogo } from './BrandLogo'
 import { GuideDrawer } from './GuideDrawer'
 import { JudgeDemoPopover } from './JudgeDemoPopover'
 
@@ -109,12 +110,7 @@ export function TopBar({
           data-tour="welcome"
           className="order-1 flex h-11 shrink-0 items-center gap-2 pl-3 lg:h-full lg:pl-0"
         >
-          <img
-            src="/favicon.svg"
-            alt=""
-            aria-hidden="true"
-            className="h-6 w-6 shrink-0 rounded-[5px]"
-          />
+          <BrandLogo size={24} className="shrink-0" />
           <h1 className="whitespace-nowrap text-[13px] font-semibold tracking-tight text-ink">
             AI Mediator
           </h1>
