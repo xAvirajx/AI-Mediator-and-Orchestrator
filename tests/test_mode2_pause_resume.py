@@ -1481,3 +1481,231 @@ async def test_hygiene_tools_strips_secrets_and_error_sanitizer_redacts_tokens(
     assert "sk-1234567890abcdef" not in sanitized
     assert len(sanitized) <= 500
 
+
+@pytest.mark.asyncio
+async def test_python_sandbox_auto_exec_completes_after_more_than_4_requests(
+    tmp_path: Path,
+) -> None:
+    from pydantic_ai.messages import TextPart
+
+    from backend.app.mode2.runner import create_initial_run_state, run_workflow_stream
+    from backend.app.schemas import DAGPlan
+    from backend.app.storage.sqlite_store import SQLiteStore
+
+    req_count = 0
+
+    def _multi_step_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal req_count
+        req_count += 1
+        if req_count <= 5:
+            return ModelResponse(
+                model_name="nim:qwen/qwen4-35b-a3b",
+                parts=[
+                    ToolCallPart(
+                        tool_name="python_sandbox",
+                        args={"code": f"step_{req_count} = 50 * {req_count}\nstep_{req_count}"},
+                    )
+                ],
+            )
+        return ModelResponse(
+            model_name="nim:qwen/qwen4-35b-a3b",
+            parts=[TextPart(content="FINAL_BUDGET: 50-person snack and print total is $250.")],
+        )
+
+    plan_dict = _make_hybrid_3node_plan("plan_sandbox_6req")
+    plan_dict["nodes"][0]["node_id"] = "calc_budget"
+    plan_dict["nodes"][0]["tool_id"] = "python_sandbox"
+    plan_dict["nodes"][0]["tool_name"] = "Python Sandbox"
+    plan_dict["nodes"][1]["dependencies"] = ["calc_budget"]
+    plan_dict["edges"][0]["source"] = "calc_budget"
+    plan = DAGPlan.model_validate(plan_dict)
+
+    store = SQLiteStore(str(tmp_path / "sandbox_6req.db"))
+    await store.init()
+    try:
+        state = create_initial_run_state(
+            plan=plan,
+            user_goal=plan.user_goal,
+            selected_executor_model="nim:qwen/qwen4-35b-a3b",
+            run_id="run_sandbox_6req",
+            served_from_replay=False,
+        )
+        await store.save_workflow_run(state)
+
+        events = [
+            ev
+            async for ev in run_workflow_stream(
+                run_id="run_sandbox_6req",
+                store=store,
+                executor_model_override=FunctionModel(_multi_step_model),
+                verifier_model_override=_make_verifier_model(0.95),
+                verifier_model_id="google:gemma-4-31b-it",
+            )
+        ]
+        event_names = [name for name, _ in events]
+        assert "node_verified" in event_names, f"Unexpected events: {event_names}"
+        assert event_names[-1] == "handoff_interrupt"
+        assert req_count == 6
+        verified = next(p for name, p in events if name == "node_verified")
+        assert "$250" in verified["verified_output"]
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_python_sandbox_looping_node_stops_cleanly_and_cascades_skipped(
+    tmp_path: Path,
+) -> None:
+    from backend.app.mode2.runner import create_initial_run_state, run_workflow_stream
+    from backend.app.schemas import DAGPlan
+    from backend.app.storage.sqlite_store import SQLiteStore
+
+    calls = 0
+
+    def _looping_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        return ModelResponse(
+            model_name="nim:qwen/qwen4-35b-a3b",
+            parts=[
+                ToolCallPart(
+                    tool_name="python_sandbox",
+                    args={"code": "x = 50 * 2\nx"},
+                )
+            ],
+        )
+
+    plan_dict = _make_hybrid_3node_plan("plan_sandbox_loop")
+    plan_dict["nodes"][0]["node_id"] = "calc_budget"
+    plan_dict["nodes"][0]["tool_id"] = "python_sandbox"
+    plan_dict["nodes"][0]["tool_name"] = "Python Sandbox"
+    plan_dict["nodes"][1]["dependencies"] = ["calc_budget"]
+    plan_dict["edges"][0]["source"] = "calc_budget"
+    plan = DAGPlan.model_validate(plan_dict)
+
+    store = SQLiteStore(str(tmp_path / "sandbox_loop.db"))
+    await store.init()
+    try:
+        state = create_initial_run_state(
+            plan=plan,
+            user_goal=plan.user_goal,
+            selected_executor_model="nim:qwen/qwen4-35b-a3b",
+            run_id="run_sandbox_loop",
+            served_from_replay=False,
+        )
+        await store.save_workflow_run(state)
+
+        events = [
+            ev
+            async for ev in run_workflow_stream(
+                run_id="run_sandbox_loop",
+                store=store,
+                executor_model_override=FunctionModel(_looping_model),
+                verifier_model_override=_make_verifier_model(0.95),
+                verifier_model_id="google:gemma-4-31b-it",
+            )
+        ]
+        assert events[-1][0] == "run_error"
+        assert calls < 10, f"DetectLoops should stop looping node before request limit; ran {calls}"
+        assert events[-1][1]["error_type"] != "UsageLimitExceeded"
+
+        hydrated = await store.get_workflow_run("run_sandbox_loop")
+        assert hydrated is not None
+        assert hydrated.status == "FAILED"
+        assert hydrated.node_states["calc_budget"].status == "FAILED"
+        assert hydrated.node_states["handoff_vercel"].status == "SKIPPED"
+        assert hydrated.node_states["synthesize_brief"].status == "SKIPPED"
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_python_sandbox_usage_limit_error_reports_request_and_tool_call_counts(
+    tmp_path: Path,
+) -> None:
+    from backend.app.mode2.runner import create_initial_run_state, run_workflow_stream
+    from backend.app.schemas import DAGPlan
+    from backend.app.storage.sqlite_store import SQLiteStore
+
+    calls = 0
+
+    def _runaway_distinct_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        return ModelResponse(
+            model_name="nim:qwen/qwen4-35b-a3b",
+            parts=[
+                ToolCallPart(
+                    tool_name="python_sandbox",
+                    args={"code": f"v = {calls * 17}\nv"},
+                )
+            ],
+        )
+
+    plan_dict = _make_hybrid_3node_plan("plan_sandbox_limit_meta")
+    plan_dict["nodes"][0]["node_id"] = "calc_budget"
+    plan_dict["nodes"][0]["tool_id"] = "python_sandbox"
+    plan_dict["nodes"][0]["tool_name"] = "Python Sandbox"
+    plan_dict["nodes"][1]["dependencies"] = ["calc_budget"]
+    plan_dict["edges"][0]["source"] = "calc_budget"
+    plan = DAGPlan.model_validate(plan_dict)
+
+    store = SQLiteStore(str(tmp_path / "sandbox_limit_meta.db"))
+    await store.init()
+    try:
+        state = create_initial_run_state(
+            plan=plan,
+            user_goal=plan.user_goal,
+            selected_executor_model="nim:qwen/qwen4-35b-a3b",
+            run_id="run_sandbox_limit_meta",
+            served_from_replay=False,
+        )
+        await store.save_workflow_run(state)
+
+        events = [
+            ev
+            async for ev in run_workflow_stream(
+                run_id="run_sandbox_limit_meta",
+                store=store,
+                executor_model_override=FunctionModel(_runaway_distinct_model),
+                verifier_model_override=_make_verifier_model(0.95),
+                verifier_model_id="google:gemma-4-31b-it",
+            )
+        ]
+        assert events[-1][0] == "run_error"
+        payload = events[-1][1]
+        assert payload["error_type"] == "UsageLimitExceeded"
+        msg = payload["message"]
+        assert "requests=" in msg
+        assert "tool_calls=" in msg
+
+        hydrated = await store.get_workflow_run("run_sandbox_limit_meta")
+        assert hydrated is not None
+        assert hydrated.status == "FAILED"
+        assert hydrated.node_states["calc_budget"].status == "FAILED"
+        assert hydrated.node_states["handoff_vercel"].status == "SKIPPED"
+        assert hydrated.node_states["synthesize_brief"].status == "SKIPPED"
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_python_sandbox_captures_print_output_and_actionable_feedback() -> None:
+    from backend.app.mode2.tools import build_scoped_toolset, exec_python_sandbox
+
+    out_print = await exec_python_sandbox("total = 50 * 4\nprint(f'total={total}')")
+    assert "total=200" in out_print
+
+    out_ext = await exec_python_sandbox("import pandas as pd")
+    assert "math" in out_ext and "json" in out_ext
+
+    out_err = await exec_python_sandbox("x: int = 'oops'")
+    assert "Fix" in out_err or "fix" in out_err
+
+    toolset, _ = build_scoped_toolset(["python_sandbox"], run_id="run_doc_check")
+    desc = toolset.tools["python_sandbox"].description or ""
+    assert "print" in desc.lower()
+    assert "expression" in desc.lower()
+    assert "math" in desc
+
+

@@ -987,7 +987,8 @@ export function Mode2Workspace({
               <span>Selected Step Details</span>
               {selectedNode && (
                 <span className="font-mono tabular-nums text-ink-disabled">
-                  {selectedNode.node_id} · ?run_id=
+                  {selectedNode.node_id}
+                  {runState?.run_id ? ` · ?run_id=${runState.run_id}` : ''}
                 </span>
               )}
             </div>

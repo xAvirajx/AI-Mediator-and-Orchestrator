@@ -351,6 +351,23 @@ async def execute_monty_sandbox(
     async def _run_value(
         pool: pm.AsyncMonty,
     ) -> tuple[Literal["passed", "failed"], str | None, str | None]:
+        stdout_chunks: list[str] = []
+        stdout_len = 0
+        max_stdout_chars = 24_000
+
+        def _capture_print(*args: Any) -> None:
+            nonlocal stdout_len
+            if stdout_len >= max_stdout_chars:
+                return
+            if len(args) == 2 and isinstance(args[0], str) and isinstance(args[1], str):
+                text = args[1]
+            else:
+                text = " ".join(str(a) for a in args)
+            remaining = max_stdout_chars - stdout_len
+            chunk = text[:remaining]
+            stdout_chunks.append(chunk)
+            stdout_len += len(chunk)
+
         try:
             async with pool.checkout(
                 limits=limits,
@@ -360,9 +377,15 @@ async def execute_monty_sandbox(
                 result = await session.feed_run(
                     code,
                     external_lookup={},
-                    print_callback=lambda *_: None,
+                    print_callback=_capture_print,
                 )
-            return "passed", "" if result is None else str(result), None
+            stdout_text = "".join(stdout_chunks).rstrip("\n")
+            ret_text = "" if result is None else str(result)
+            if stdout_text and ret_text:
+                combined = f"{stdout_text}\n{ret_text}"
+            else:
+                combined = stdout_text or ret_text
+            return "passed", combined, None
         except MONTY_INFRA_ERRORS:
             raise
         except pm.MontyError as exc:

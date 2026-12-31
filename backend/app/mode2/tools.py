@@ -9,7 +9,10 @@ from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.toolsets import FunctionToolset
 
 from backend.app.config import Settings, get_settings
-from backend.app.mode1.deterministic import execute_monty_sandbox
+from backend.app.mode1.deterministic import (
+    MONTY_STDLIB_ALLOWLIST,
+    execute_monty_sandbox,
+)
 from backend.app.mode2.discovery import (
     DDGSSearchFn,
     discover_external_tools,
@@ -92,6 +95,9 @@ async def exec_url_fetch(
             await client.aclose()
 
 
+_ALLOWED_STDLIB_STR = ", ".join(sorted(MONTY_STDLIB_ALLOWLIST))
+
+
 async def exec_python_sandbox(code: str) -> str:
     status, output, error = await execute_monty_sandbox(
         code,
@@ -99,10 +105,24 @@ async def exec_python_sandbox(code: str) -> str:
         max_memory=MODE2_MONTY_MEMORY_BYTES,
     )
     if status == "passed":
-        return (output if output else "Execution succeeded (no return value).")[
-            :PYTHON_OUTPUT_MAX_CHARS
-        ]
-    return f"Sandbox {status}: {(error or 'unknown error')[:PYTHON_OUTPUT_MAX_CHARS]}"
+        if output:
+            return output[:PYTHON_OUTPUT_MAX_CHARS]
+        return (
+            "Execution succeeded (no return value or printed output). "
+            "End the script with a final expression or print(...) to inspect the result."
+        )
+    detail = (error or "unknown error")[:PYTHON_OUTPUT_MAX_CHARS]
+    if status == "skipped_external_deps":
+        return (
+            f"Sandbox {status}: {detail}\n"
+            f"Fix: rewrite in a single self-contained script using only pure Python or allowed "
+            f"stdlib modules ({_ALLOWED_STDLIB_STR})."
+        )
+    return (
+        f"Sandbox {status}: {detail}\n"
+        f"Fix the reported error and re-run the complete calculation in one call "
+        f"(allowed stdlib: {_ALLOWED_STDLIB_STR})."
+    )
 
 
 def exec_artifact_exporter(
@@ -204,7 +224,12 @@ def build_scoped_toolset(
         elif tool_id == "python_sandbox":
 
             async def python_sandbox(code: str) -> str:
-                """Type-check (ty) and execute pure/stdlib Python inside Monty sandbox."""
+                """Type-check (ty) and run pure/stdlib Python in Monty in a single call.
+
+                Both print(...) output and the final expression value are returned.
+                Avoid third-party imports. Allowed stdlib: asyncio, dataclasses, datetime,
+                json, math, pathlib, random, re, sys, typing.
+                """
                 return await exec_python_sandbox(code)
 
             toolset.add_function(python_sandbox)
