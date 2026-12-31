@@ -66,6 +66,10 @@ function writeSessionToken(connectorType: ConnectorType, token: string): void {
 }
 
 function inferDefaultConnector(handoff: HandoffPacket): ConnectorType {
+  const endpoint = (handoff.detected_endpoint ?? '').toLowerCase()
+  if (endpoint.startsWith('https://api.github.com')) return 'github_api'
+  if (endpoint.startsWith('https://api.notion.com')) return 'notion_api'
+  if (handoff.mcp_detected && endpoint.startsWith('https://')) return 'custom_mcp'
   const hint = `${handoff.tool_name} ${handoff.external_url ?? ''}`.toLowerCase()
   if (hint.includes('github')) return 'github_api'
   if (hint.includes('notion')) return 'notion_api'
@@ -103,7 +107,16 @@ export function HandoffDrawer({
   onApproveConnector,
 }: HandoffDrawerProps) {
   const defaultConnector = useMemo(() => inferDefaultConnector(handoff), [handoff])
-  const [activeOption, setActiveOption] = useState<'manual' | 'official'>('manual')
+  const mcpDetected = Boolean(handoff.mcp_detected)
+  const detectedEndpoint = handoff.detected_endpoint?.trim() || ''
+  const detectionSummary =
+    handoff.detection_summary?.trim() ||
+    (mcpDetected
+      ? 'Official Remote MCP or API endpoint detected automatically.'
+      : 'Checked automatically — no official Remote MCP or API endpoint detected for this site.')
+  const [activeOption, setActiveOption] = useState<'manual' | 'official'>(() =>
+    mcpDetected ? 'official' : 'manual',
+  )
   const [pasteContent, setPasteContent] = useState('')
   const [copied, setCopied] = useState(false)
 
@@ -113,7 +126,9 @@ export function HandoffDrawer({
   const [connectorTokens, setConnectorTokens] = useState<Partial<Record<ConnectorType, string>>>(
     () => readSessionTokens(),
   )
-  const [mcpUrl, setMcpUrl] = useState('')
+  const [mcpUrl, setMcpUrl] = useState(() =>
+    defaultConnector === 'custom_mcp' && detectedEndpoint ? detectedEndpoint : '',
+  )
   const [mcpTools, setMcpTools] = useState<McpToolInfo[]>([])
   const [mcpProtocol, setMcpProtocol] = useState<string | null>(null)
   const [mcpDiscovering, setMcpDiscovering] = useState(false)
@@ -130,6 +145,16 @@ export function HandoffDrawer({
   const [mcpArgsText, setMcpArgsText] = useState('{}')
 
   const hasPasteContent = pasteContent.trim().length > 0
+  const hasCopyPayload = handoff.copy_ready_verified_prompt.trim().length > 0
+  const copyPayloadLabel = handoff.copy_payload_label?.trim() || 'Copy-Ready Instructions'
+  const pasteBoxLabel = handoff.what_to_paste_back?.trim() || `Paste Result From ${handoff.tool_name}`
+  const pasteBoxPlaceholder =
+    handoff.what_to_paste_back?.trim() ||
+    'Paste the response, URL, checklist, or JSON you got back...'
+  const renderedSteps =
+    handoff.action_steps && handoff.action_steps.length > 0
+      ? handoff.action_steps
+      : handoff.step_instructions
   const currentToken = connectorTokens[connectorType] ?? ''
   const meta = CONNECTOR_META[connectorType]
   const displayEndpoint =
@@ -330,13 +355,16 @@ export function HandoffDrawer({
           role="tab"
           aria-selected={activeOption === 'official'}
           onClick={() => handleSwitchOption('official')}
-          className={`rounded-[4px] border px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 ${
+          className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60 ${
             activeOption === 'official'
               ? 'border-accent/55 bg-accent/12 text-accent'
               : 'border-hairline bg-canvas text-ink-secondary hover:border-hairline-strong hover:text-ink'
           }`}
         >
-          Option A: Grant Official Permission (MCP / API)
+          <span>Option A: Official MCP / API</span>
+          {mcpDetected && (
+            <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+          )}
         </button>
         <button
           type="button"
@@ -349,13 +377,32 @@ export function HandoffDrawer({
               : 'border-hairline bg-canvas text-ink-secondary hover:border-hairline-strong hover:text-ink'
           }`}
         >
-          Option B: Do It Myself (Manual Copy-Paste)
+          Option B: Guided Manual Steps
         </button>
       </div>
 
       {activeOption === 'official' ? (
         <>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
+            {mcpDetected ? (
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[5px] border border-accent/45 bg-accent/10 px-3 py-1.5 text-[11px] text-ink">
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-[4px] border border-accent/55 bg-accent/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent">
+                    Official MCP / API Detected
+                  </span>
+                  <span className="text-ink-secondary">{detectionSummary}</span>
+                </span>
+                {detectedEndpoint && (
+                  <span className="font-mono text-[10px] text-accent">{detectedEndpoint}</span>
+                )}
+              </div>
+            ) : (
+              <div className="mb-2.5 rounded-[5px] border border-warn/45 bg-warn/10 px-3 py-1.5 text-[11px] text-ink-secondary">
+                <strong className="text-warn">Manual Steps Recommended:</strong> {detectionSummary}{' '}
+                You can still connect manually below if you have a custom Remote MCP or API URL.
+              </div>
+            )}
+
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[5px] border border-accent/35 bg-accent/8 px-3 py-1.5 text-[11px] text-ink">
               <span>
                 <strong className="text-accent">Privacy Guarantee:</strong> Token stays in your
@@ -654,85 +701,65 @@ export function HandoffDrawer({
         </>
       ) : (
         <>
-          {/* Scrollable 2-Column Body with clear 3-step Copy -> Open -> Paste flow */}
+          {/* Scrollable 2-Column Body with AI-written tool-specific steps */}
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2.5">
+                {handoff.external_url && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-[5px] border border-hairline bg-canvas px-2.5 py-1.5 text-[11px]">
+                    <span className="font-medium text-ink">Open {handoff.tool_name}</span>
+                    <a
+                      href={handoff.external_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-w-0 items-center gap-1 break-all font-mono text-[11px] text-accent hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
+                    >
+                      <span className="truncate">{handoff.external_url}</span>
+                      <span aria-hidden="true">↗</span>
+                    </a>
+                  </div>
+                )}
+
                 <ol className="space-y-1.5 text-[11px] leading-snug text-ink-secondary">
-                  <li className="flex items-start gap-2">
-                    <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-warn/45 bg-warn/12 font-mono text-[9px] font-semibold text-warn">
-                      1
-                    </span>
-                    <span>
-                      <strong className="text-ink">Copy</strong> the ready-made instructions below.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-warn/45 bg-warn/12 font-mono text-[9px] font-semibold text-warn">
-                      2
-                    </span>
-                    <span className="min-w-0">
-                      <strong className="text-ink">Open</strong> {handoff.tool_name}
-                      {handoff.external_url ? (
-                        <>
-                          :{' '}
-                          <a
-                            href={handoff.external_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-0.5 break-all font-mono text-[11px] text-accent hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/60"
-                          >
-                            {handoff.external_url}
-                            <span aria-hidden="true">↗</span>
-                          </a>
-                        </>
-                      ) : (
-                        ' and complete the step.'
-                      )}
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-warn/45 bg-warn/12 font-mono text-[9px] font-semibold text-warn">
-                      3
-                    </span>
-                    <span>
-                      <strong className="text-ink">Paste</strong> the result on the right so we can check it and keep going.
-                    </span>
-                  </li>
+                  {renderedSteps.map((stepText, idx) => (
+                    <li key={`${idx}-${stepText.slice(0, 16)}`} className="flex items-start gap-2">
+                      <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-warn/45 bg-warn/12 font-mono text-[9px] font-semibold text-warn">
+                        {idx + 1}
+                      </span>
+                      <span className="min-w-0 text-ink">{stepText}</span>
+                    </li>
+                  ))}
                 </ol>
 
-                <p className="rounded-[4px] border border-hairline bg-canvas px-2.5 py-1.5 text-[10px] leading-snug text-ink-disabled">
-                  Closed sites without an official API or Remote MCP endpoint stay strictly manual
-                  here — switch to Option A above if this service supports official API/MCP access.
-                </p>
-
-                <div>
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-ink">
-                      Copy-Ready Instructions
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy()}
-                      className="rounded-[4px] border border-hairline-strong bg-canvas px-2 py-0.5 text-[10px] font-medium text-ink transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/40"
-                    >
-                      {copied ? 'Copied!' : 'Copy Instructions'}
-                    </button>
+                {hasCopyPayload && (
+                  <div>
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-ink">
+                        {copyPayloadLabel}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy()}
+                        className="rounded-[4px] border border-hairline-strong bg-canvas px-2 py-0.5 text-[10px] font-medium text-ink transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/40"
+                      >
+                        {copied ? 'Copied!' : 'Copy'}
+                      </button>
+                    </div>
+                    <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-words rounded-[5px] border border-hairline bg-canvas p-2 font-mono text-[11px] leading-relaxed text-ink">
+                      {handoff.copy_ready_verified_prompt}
+                    </pre>
                   </div>
-                  <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-words rounded-[5px] border border-hairline bg-canvas p-2 font-mono text-[11px] leading-relaxed text-ink">
-                    {handoff.copy_ready_verified_prompt}
-                  </pre>
-                </div>
+                )}
               </div>
 
               <div className="flex flex-col gap-2">
                 <div className="flex flex-1 flex-col">
                   <label
                     htmlFor="handoff-paste-textarea"
-                    className="mb-1 flex items-center justify-between text-[11px] font-medium text-ink"
+                    className="mb-1 flex items-center justify-between gap-2 text-[11px] font-medium text-ink"
                   >
-                    <span>Paste Result From {handoff.tool_name}</span>
-                    <span className="font-mono text-[10px] font-normal text-ink-disabled">
+                    <span className="min-w-0 truncate">{pasteBoxLabel}</span>
+                    <span className="shrink-0 font-mono text-[10px] font-normal text-ink-disabled">
                       {handoff.expected_return_format}
                     </span>
                   </label>
@@ -741,7 +768,7 @@ export function HandoffDrawer({
                     value={pasteContent}
                     onChange={(e) => setPasteContent(e.target.value)}
                     rows={5}
-                    placeholder="Paste the response, URL, checklist, or JSON you got back..."
+                    placeholder={pasteBoxPlaceholder}
                     className="min-h-[116px] w-full flex-1 resize-y rounded-[5px] border border-hairline bg-canvas p-2.5 font-mono text-xs leading-relaxed text-ink placeholder:text-ink-disabled transition-colors duration-150 focus:border-ink/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink/30"
                   />
                 </div>

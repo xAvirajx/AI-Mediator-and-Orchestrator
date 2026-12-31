@@ -109,22 +109,12 @@ export function TopBar({
           data-tour="welcome"
           className="order-1 flex h-11 shrink-0 items-center gap-2 pl-3 lg:h-full lg:pl-0"
         >
-          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] border border-hairline-strong bg-canvas">
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 16 16"
-              fill="none"
-              className="h-3.5 w-3.5 text-ink"
-            >
-              <path
-                d="M2.5 4.25h4.25M2.5 8h3M2.5 11.75h4.25M9.5 9.25l1.5 1.5 3-3.5"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </div>
+          <img
+            src="/favicon.svg"
+            alt=""
+            aria-hidden="true"
+            className="h-6 w-6 shrink-0 rounded-[5px]"
+          />
           <h1 className="whitespace-nowrap text-[13px] font-semibold tracking-tight text-ink">
             AI Mediator
           </h1>

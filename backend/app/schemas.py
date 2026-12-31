@@ -159,6 +159,9 @@ class DAGNode(BaseModel):
     ] = "markdown"
     verification_criteria: str | None = Field(default=None, max_length=500)
     input_contract: str | None = Field(default=None, max_length=400)
+    action_steps: list[str] = Field(default_factory=list, max_length=5)
+    what_to_paste_back: str | None = Field(default=None, max_length=300)
+    copy_payload_label: str | None = Field(default=None, max_length=100)
 
 
 class DAGEdge(BaseModel):
@@ -192,7 +195,10 @@ class HandoffPacket(BaseModel):
     tool_selection_rationale: str = Field(..., min_length=5, max_length=500)
     external_url: str | None = Field(default=None, max_length=500)
     step_instructions: list[str] = Field(..., min_length=1, max_length=6)
-    copy_ready_verified_prompt: str = Field(..., min_length=10, max_length=4000)
+    action_steps: list[str] = Field(default_factory=list, max_length=6)
+    what_to_paste_back: str = Field(default="", max_length=300)
+    copy_payload_label: str = Field(default="", max_length=100)
+    copy_ready_verified_prompt: str = Field(default="", max_length=4000)
     expected_return_format: str = Field(..., min_length=2, max_length=64)
     expected_return_schema: dict[str, Any] = Field(
         default_factory=lambda: {
@@ -205,15 +211,18 @@ class HandoffPacket(BaseModel):
         }
     )
     prompt_verification_score: float = Field(..., ge=0.0, le=1.0)
+    mcp_detected: bool = False
+    detected_endpoint: str | None = Field(default=None, max_length=500)
+    detection_summary: str = Field(default="", max_length=400)
 
-    @field_validator("external_url")
+    @field_validator("external_url", "detected_endpoint")
     @classmethod
     def _validate_external_url(cls, value: str | None) -> str | None:
         if value is None:
             return None
         parsed = urlparse(value)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise ValueError(f"Handoff external_url must be HTTP/HTTPS: {value}")
+            raise ValueError(f"Handoff URL must be HTTP/HTTPS: {value}")
         return value
 
 

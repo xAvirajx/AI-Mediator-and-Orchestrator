@@ -200,6 +200,9 @@ export interface DAGNodeSpec {
     | 'artifact_url_or_text'
   verification_criteria?: string | null
   input_contract?: string | null
+  action_steps?: string[]
+  what_to_paste_back?: string | null
+  copy_payload_label?: string | null
 }
 
 export interface DAGEdgeSpec {
@@ -227,10 +230,16 @@ export interface HandoffPacket {
   tool_selection_rationale: string
   external_url: string | null
   step_instructions: string[]
+  action_steps?: string[]
+  what_to_paste_back?: string
+  copy_payload_label?: string
   copy_ready_verified_prompt: string
   expected_return_format: string
   expected_return_schema: Record<string, unknown>
   prompt_verification_score: number
+  mcp_detected?: boolean
+  detected_endpoint?: string | null
+  detection_summary?: string
 }
 
 export type NodeStatus =

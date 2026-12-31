@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections import deque
 from uuid import uuid4
 
@@ -38,21 +39,88 @@ logger = logging.getLogger(__name__)
 MIN_DAG_NODES = 2
 MAX_DAG_NODES = 6
 
+WELL_KNOWN_EXTERNAL_APPS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    ("google_docs", "Google Docs", "https://docs.google.com", ("google docs", "google doc")),
+    (
+        "google_sheets",
+        "Google Sheets",
+        "https://sheets.google.com",
+        ("google sheets", "google sheet"),
+    ),
+    (
+        "google_forms",
+        "Google Forms",
+        "https://docs.google.com/forms",
+        ("google forms", "google form"),
+    ),
+    (
+        "google_slides",
+        "Google Slides",
+        "https://slides.google.com",
+        ("google slides", "google slide"),
+    ),
+    ("google_drive", "Google Drive", "https://drive.google.com", ("google drive",)),
+    ("gmail", "Gmail", "https://mail.google.com", ("gmail",)),
+    ("canva", "Canva", "https://www.canva.com", ("canva",)),
+    ("notion", "Notion", "https://www.notion.so", ("notion",)),
+    ("figma", "Figma", "https://www.figma.com", ("figma",)),
+    ("github", "GitHub", "https://github.com", ("github",)),
+    ("slack", "Slack", "https://slack.com", ("slack",)),
+    ("linear", "Linear", "https://linear.app", ("linear",)),
+    ("airtable", "Airtable", "https://airtable.com", ("airtable",)),
+    ("trello", "Trello", "https://trello.com", ("trello",)),
+    ("miro", "Miro", "https://miro.com", ("miro",)),
+    ("dropbox", "Dropbox", "https://www.dropbox.com", ("dropbox",)),
+)
+_WELL_KNOWN_APP_URLS: frozenset[str] = frozenset(url for _, _, url, _ in WELL_KNOWN_EXTERNAL_APPS)
+_DEV_BRIDGE_TOOL_IDS: frozenset[str] = frozenset({"api_anything", "bridge_anything"})
+
+
+def _find_mentioned_well_known_app(goal: str) -> tuple[str, str, str] | None:
+    goal_l = goal.lower()
+    for tool_id, tool_name, official_url, aliases in WELL_KNOWN_EXTERNAL_APPS:
+        for alias in aliases:
+            if re.search(rf"\b{re.escape(alias)}\b", goal_l):
+                return (tool_id, tool_name, official_url)
+    return None
+
+
+def _format_well_known_apps() -> str:
+    return "\n".join(
+        f"- {tool_id} | {tool_name} | guided_handoff | {url}"
+        for tool_id, tool_name, url, _ in WELL_KNOWN_EXTERNAL_APPS
+    )
+
+
 PLANNER_SYSTEM_PROMPT = """You are the Mode 2 On-Demand DAG Planner.
 Decompose the user goal into a bounded acyclic workflow of 2 to 6 nodes.
 
 Hard rules:
 1. Keep node count strictly between 2 and 6 inclusive.
 2. Zero cycles: every edge and dependency must form a strict DAG.
-3. Every node.tool_id MUST come from the provided Tool Registry.
+3. For auto_exec nodes, tool_id MUST come from the 5 local tools:
+   web_search, url_fetch, python_sandbox, artifact_exporter, llm_reasoning.
 4. Honest execution binding:
-   - execution_mode="auto_exec" is ALLOWED ONLY for these 5 local tools:
-     web_search, url_fetch, python_sandbox, artifact_exporter, llm_reasoning.
-   - ALL external SaaS/open-source tools MUST bind to execution_mode="guided_handoff"
-     with a crisp rationale, exact verbatim official_url from the registry or verified
-     discovered sources, and a copy-ready outbound_prompt_preview.
-5. Never invent URLs. Copy URLs verbatim from the Tool Registry or Verified Discovered Sources.
-6. Write titles, rationales, and prompts concisely in active voice with zero filler.
+   - execution_mode="auto_exec" is ALLOWED ONLY for those 5 local tools.
+   - ALL external SaaS/open-source apps MUST bind to execution_mode="guided_handoff"
+     with a crisp rationale, exact verbatim official_url from the Tool Registry,
+     Well-Known External Apps list, or Verified Discovered Sources, and a copy-ready
+     outbound_prompt_preview.
+5. Do NOT force unrelated dev GitHub repos (like api_anything or bridge_anything)
+   onto a guided_handoff node when the user asks to use a well-known external app
+   (such as Google Docs, Canva, Google Forms, Notion, Figma, Google Sheets, etc.).
+   Bind directly to that app's name and official URL instead.
+6. For every guided_handoff node, write tool-specific, plain-English handoff guidance:
+   - action_steps: 3 to 5 clear step-by-step instructions written for THIS exact tool
+     and task (WHERE to click/go, WHAT to do inside that tool, WHAT exact output to
+     bring back). Avoid generic "Copy / Open / Paste" boilerplate.
+   - what_to_paste_back: an explicit label/placeholder for the return box (e.g.,
+     "Paste your updated 3-line resume summary here").
+   - copy_payload_label: an accurate label for the copy box (e.g., "Text to Edit",
+     "CLI Command to Run", "Prompt to Use"), or "" if nothing needs to be copied.
+7. Never invent URLs. Copy URLs verbatim from the Tool Registry, Well-Known External
+   Apps list, or Verified Discovered Sources.
+8. Write titles, rationales, and prompts concisely in active voice with zero filler.
 """
 
 
@@ -120,11 +188,25 @@ def validate_dag_plan(
         )
 
     verified_urls: set[str] = {entry.url.strip() for entry in registry.values()}
+    verified_urls.update(_WELL_KNOWN_APP_URLS)
     for src in plan.discovered_tools:
         if src.http_status == 200 and src.url.strip():
             verified_urls.add(src.url.strip())
     if allowed_discovered_urls:
         verified_urls.update(u.strip() for u in allowed_discovered_urls if u.strip())
+
+    mentioned_app = _find_mentioned_well_known_app(plan.user_goal)
+    goal_l = plan.user_goal.lower()
+    explicitly_requests_bridge = any(
+        kw in goal_l
+        for kw in (
+            "api_anything",
+            "api anything",
+            "bridge_anything",
+            "bridge anything",
+            "reverse-engineer",
+        )
+    )
 
     # Honest execution binding check.
     for node in plan.nodes:
@@ -136,6 +218,17 @@ def validate_dag_plan(
             )
 
         if node.execution_mode == "guided_handoff":
+            if (
+                mentioned_app is not None
+                and not explicitly_requests_bridge
+                and node.tool_id in _DEV_BRIDGE_TOOL_IDS
+            ):
+                app_id, app_name, app_url = mentioned_app
+                raise ValueError(
+                    f"Mismatched tool '{node.tool_id}' on node '{node.node_id}'. "
+                    f"The user asked to use {app_name}; bind directly to "
+                    f"tool_id='{app_id}', tool_name='{app_name}', official_url='{app_url}'."
+                )
             if not node.rationale.strip():
                 raise ValueError(
                     f"guided_handoff node '{node.node_id}' requires a non-empty rationale."
@@ -204,6 +297,8 @@ async def plan_dag(
     system_prompt = (
         f"{PLANNER_SYSTEM_PROMPT}\n\n"
         f"## Tool Registry\n{registry_text}\n\n"
+        f"## Well-Known External Apps (bind directly when requested)\n"
+        f"{_format_well_known_apps()}\n\n"
         f"## Verified Discovered Sources (HTTP 200)\n{discovered_text}\n"
     )
     user_prompt = f"User goal:\n{goal}\n\nReturn a valid 2-6 node DAGPlan."

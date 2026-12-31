@@ -18,6 +18,7 @@ from backend.app.mode2.discovery import (
     _BLOCKED_HOSTS,
     _is_unsafe_ip,
 )
+from backend.app.mode2.registry import DEFAULT_TOOLS_REGISTRY_PATH, load_mcp_servers
 from backend.app.router.byok import (
     _BEARER_TOKEN_RE,
     _SECRET_HEADER_RE,
@@ -62,6 +63,23 @@ _GITHUB_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 _NOTION_ID_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 _MCP_TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _MAX_MCP_SCHEMA_BYTES = 8_192
+_DETECTION_TIMEOUT_S = 2.5
+_MCP_WELL_KNOWN_PATHS = (
+    "/.well-known/mcp.json",
+    "/.well-known/mcp/server-card.json",
+)
+_GITHUB_WEB_HOSTS = frozenset(
+    {"github.com", "www.github.com", "raw.githubusercontent.com", "gist.github.com"}
+)
+_WWW_AUTH_RESOURCE_RE = re.compile(r'resource_metadata="([^"]+)"', re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class IntegrationDetectionResult:
+    mcp_detected: bool
+    detected_endpoint: str | None
+    detection_summary: str
+    connector_type: ConnectorType | None = None
 
 
 @dataclass(frozen=True)
@@ -917,3 +935,231 @@ async def execute_approved_connector(
     finally:
         if owns_client:
             await client.aclose()
+
+
+def _extract_mcp_endpoint_from_metadata(doc: Any) -> str | None:
+    if not isinstance(doc, dict):
+        return None
+    for key in ("mcp_endpoint", "endpoint", "serverUrl", "server_url", "url", "resource"):
+        val = doc.get(key)
+        if isinstance(val, str) and val.strip().lower().startswith("https://"):
+            return val.strip().rstrip("/")
+    servers = doc.get("servers")
+    if isinstance(servers, dict):
+        for entry in servers.values():
+            nested = _extract_mcp_endpoint_from_metadata(entry)
+            if nested:
+                return nested
+    elif isinstance(servers, list):
+        for entry in servers:
+            nested = _extract_mcp_endpoint_from_metadata(entry)
+            if nested:
+                return nested
+    return None
+
+
+def _is_github_repo_or_raw_url(target_url: str) -> bool:
+    parsed = urlparse(target_url)
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if host in {"raw.githubusercontent.com", "gist.github.com"}:
+        return True
+    if host in {"github.com", "www.github.com"}:
+        path = (parsed.path or "").strip("/")
+        return bool(path)
+    return False
+
+
+async def detect_external_integration(
+    tool_name: str,
+    target_url: str | None,
+    *,
+    registry_path: str = DEFAULT_TOOLS_REGISTRY_PATH,
+    http_client: httpx.AsyncClient | None = None,
+    offline_mode: bool = False,
+    timeout_s: float = _DETECTION_TIMEOUT_S,
+) -> IntegrationDetectionResult:
+    """Detect official MCP or built-in REST API integration using SSRF-safe checks."""
+    tool_norm = re.sub(r"[^a-z0-9]+", " ", (tool_name or "").lower()).strip()
+    tool_slug = tool_norm.replace(" ", "_")
+    target_clean = (target_url or "").strip()
+    parsed_target = urlparse(target_clean) if target_clean else None
+    target_host = (
+        (parsed_target.hostname or "").strip().lower().rstrip(".")
+        if parsed_target is not None
+        else ""
+    )
+    target_path = (parsed_target.path or "").strip("/") if parsed_target is not None else ""
+
+    # Step (a): Check configured enabled MCP servers in tools_registry.json.
+    try:
+        mcp_servers = load_mcp_servers(registry_path)
+    except Exception:
+        mcp_servers = []
+
+    for srv in mcp_servers:
+        if not srv.enabled:
+            continue
+        srv_host = (urlparse(srv.url).hostname or "").strip().lower().rstrip(".")
+        id_match = bool(tool_slug and (srv.server_id == tool_slug or tool_slug in srv.server_id))
+        host_match = bool(target_host and srv_host and target_host == srv_host)
+        if id_match or host_match:
+            return IntegrationDetectionResult(
+                mcp_detected=True,
+                detected_endpoint=srv.url.rstrip("/"),
+                detection_summary=(
+                    f"Configured MCP server '{srv.server_id}' matched in tools_registry.json."
+                ),
+                connector_type="custom_mcp",
+            )
+
+    # Built-in official API connectors (works cleanly offline/replay without network calls).
+    if (
+        tool_norm in {"notion", "notion api"}
+        or target_host in {"api.notion.com", "notion.so", "www.notion.so"}
+        or target_host.endswith(".notion.site")
+    ):
+        return IntegrationDetectionResult(
+            mcp_detected=True,
+            detected_endpoint=NOTION_API_BASE,
+            detection_summary="Official Notion API connector detected (ready in Option A).",
+            connector_type="notion_api",
+        )
+
+    is_github_root = target_host in {"github.com", "www.github.com"} and not target_path
+    if tool_norm in {"github", "github api"} or target_host == "api.github.com" or is_github_root:
+        return IntegrationDetectionResult(
+            mcp_detected=True,
+            detected_endpoint=GITHUB_API_BASE,
+            detection_summary="Official GitHub API connector detected (ready in Option A).",
+            connector_type="github_api",
+        )
+
+    if offline_mode:
+        return IntegrationDetectionResult(
+            mcp_detected=False,
+            detected_endpoint=None,
+            detection_summary=(
+                "Offline Demo mode — skipped live endpoint check; guided manual steps selected."
+            ),
+        )
+
+    if not target_clean or parsed_target is None:
+        return IntegrationDetectionResult(
+            mcp_detected=False,
+            detected_endpoint=None,
+            detection_summary=(
+                "Checked automatically — no official Remote MCP or API endpoint detected "
+                "for this tool."
+            ),
+        )
+
+    if _is_github_repo_or_raw_url(target_clean):
+        return IntegrationDetectionResult(
+            mcp_detected=False,
+            detected_endpoint=None,
+            detection_summary=(
+                "Checked automatically — GitHub repository/raw pages do not advertise "
+                "a Remote MCP endpoint."
+            ),
+        )
+
+    if parsed_target.scheme.lower() != "https" or not parsed_target.netloc:
+        return IntegrationDetectionResult(
+            mcp_detected=False,
+            detected_endpoint=None,
+            detection_summary=(
+                "Automatic check skipped for safety (HTTPS public origin required)."
+            ),
+        )
+
+    origin = f"https://{parsed_target.netloc}"
+    try:
+        safe_origin = await validate_connector_url(origin)
+    except ValueError:
+        return IntegrationDetectionResult(
+            mcp_detected=False,
+            detected_endpoint=None,
+            detection_summary=(
+                "Automatic check skipped for safety (private, loopback, or restricted host)."
+            ),
+        )
+
+    # Step (b): Probe well-known MCP discovery endpoints with short timeout and no redirects.
+    owns_client = http_client is None
+    client = http_client or httpx.AsyncClient(timeout=timeout_s, follow_redirects=False)
+    try:
+        async with asyncio.timeout(timeout_s):
+            for probe_path in _MCP_WELL_KNOWN_PATHS:
+                probe_url = f"{safe_origin}{probe_path}"
+                try:
+                    resp = await client.get(
+                        probe_url,
+                        timeout=timeout_s,
+                        follow_redirects=False,
+                        headers={"Accept": "application/json"},
+                    )
+                except Exception:
+                    continue
+
+                if resp.status_code == 200:
+                    try:
+                        doc = resp.json()
+                    except json.JSONDecodeError:
+                        continue
+                    candidate = _extract_mcp_endpoint_from_metadata(doc)
+                    if candidate:
+                        try:
+                            validated_ep = await validate_connector_url(candidate)
+                        except ValueError:
+                            continue
+                        return IntegrationDetectionResult(
+                            mcp_detected=True,
+                            detected_endpoint=validated_ep,
+                            detection_summary=(
+                                f"Official Remote MCP endpoint detected via {probe_path}."
+                            ),
+                            connector_type="custom_mcp",
+                        )
+
+                if resp.status_code == 401:
+                    www_auth = resp.headers.get("www-authenticate") or ""
+                    match = _WWW_AUTH_RESOURCE_RE.search(www_auth)
+                    if match:
+                        meta_url = match.group(1).strip()
+                        try:
+                            safe_meta_url = await validate_connector_url(meta_url)
+                            meta_resp = await client.get(
+                                safe_meta_url,
+                                timeout=timeout_s,
+                                follow_redirects=False,
+                                headers={"Accept": "application/json"},
+                            )
+                            if meta_resp.status_code == 200:
+                                candidate = _extract_mcp_endpoint_from_metadata(meta_resp.json())
+                                if candidate:
+                                    validated_ep = await validate_connector_url(candidate)
+                                    return IntegrationDetectionResult(
+                                        mcp_detected=True,
+                                        detected_endpoint=validated_ep,
+                                        detection_summary=(
+                                            "Official Remote MCP endpoint detected via "
+                                            "WWW-Authenticate resource metadata."
+                                        ),
+                                        connector_type="custom_mcp",
+                                    )
+                        except Exception:
+                            continue
+    except Exception:
+        pass
+    finally:
+        if owns_client:
+            await client.aclose()
+
+    return IntegrationDetectionResult(
+        mcp_detected=False,
+        detected_endpoint=None,
+        detection_summary=(
+            "Checked automatically — no official Remote MCP or API endpoint detected "
+            "for this site."
+        ),
+    )
